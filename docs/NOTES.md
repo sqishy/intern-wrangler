@@ -516,3 +516,19 @@ and the most recently active of them are kept). Checked on his machine (read-onl
 - Test runs (`--dev-control`) do not register the global key (his copy owns it) and write to `scratch/cpu-log` instead. Checked there:
   the button wrote the line and flashed. The global key itself is only live in his copy; if another program holds Ctrl+Alt+M the app
   logs "[mark] Ctrl+Alt+M is taken".
+
+## Work tab (checked live 2026-12-02)
+
+- **Task tools are off by default.** In his setup no session had TaskCreate / TaskUpdate / TodoWrite (none in any transcript; a test
+  session searched for them and found nothing). `claude -p --output-format stream-json` init lists the tools: with
+  `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` they appear (TaskCreate, TaskGet, TaskList, TaskUpdate); `CLAUDE_CODE_ENABLE_TASKS=1` does
+  nothing. Hosted sessions now get `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` (`childEnv`); sessions outside the app would need it in their own
+  environment (a global change: ask him first).
+- **Store** (read-only): `~/.claude/tasks/<list id>/<n>.json` = `{id, subject, description, activeForm, status: pending|in_progress|
+  completed, owner?, blocks, blockedBy}`, plus `.highwatermark` / `.lock`. A deleted task's file is removed. List id: the session id
+  in print mode; `session-<first 8 of the id>` for interactive sessions (also the in-process team's shared list: teammates' tasks carry
+  `owner`). `src/core/tasks.ts` reads both; open items only, `in_progress` first.
+- **Work tab** (next to Messages): one column per running session in his order, grouped by tag like the Status column; header = state
+  dot, name, state; the current step highlighted (its `activeForm`, "Watering the plants") and the pending ones under it; teammates'
+  steps under "↳ <owner>"; "after #n" for blocked steps. Click opens the session. Task file changes refresh within 2 s (fs.watch on
+  the tasks folder). Agent rule 7: keep a task list for any job of more than one step.

@@ -1158,7 +1158,7 @@ function setupSplitter(): void {
 }
 
 // ---------- Queue tab ----------
-let view: 'work' | 'queue' | 'msgs' = 'work';
+let view: 'work' | 'queue' | 'msgs' | 'work-q' = 'work';
 
 function waitText(w: NonNullable<SessionView['waitsOn']>): string {
   if (w.type === 'resource') {
@@ -1189,6 +1189,54 @@ function goToSession(sid: string): void {
 function chip(name: string, color: string, label: string): HTMLElement {
   const l = h('span', { class: 'l' }, label); l.style.color = color;
   return h('span', { class: 'chip' }, dot(color), h('span', { class: 'n' }, name), l);
+}
+
+// ---------- Work tab ----------
+// Each running session's open task list (Claude Code's TaskCreate / TaskUpdate lists, src/core/tasks.ts): one column per session,
+// grouped by his tags, the step in progress on top and highlighted, teammates' steps under their names. Click opens the session.
+let workSig = '';
+function renderWorkQueue(): void {
+  const box = $('work-q-view');
+  box.hidden = view !== 'work-q';
+  if (view !== 'work-q') return;
+  const running = applyOrder(rows()).filter((r) => r.running && r.view);
+  const sig = JSON.stringify(running.map((r) => [r.key, r.name, r.status, r.view!.tags, r.view!.tasks]));
+  if (sig === workSig) return;
+  workSig = sig;
+  const column = (r: Row): HTMLElement => {
+    const v = r.view!;
+    const st = STATES[r.status];
+    const head = h('button', { type: 'button', class: 'wq-head', title: 'Open this session' }, dot(st.color), h('span', { class: 'wq-name' }, r.name),
+      h('span', { class: 'wq-state' }, st.label));
+    head.onclick = () => goToSession(r.key);
+    const item = (t: typeof v.tasks[number]) => {
+      const cur = t.status === 'in_progress';
+      const el = h('button', { type: 'button', class: 'wq-item' + (cur ? ' cur' : ''), title: cur ? 'In progress' : 'Pending' },
+        h('span', { class: 'wq-mark', 'aria-hidden': 'true' }, cur ? '▶' : '○'),
+        h('span', { class: 'wq-text' }, cur && t.activeForm ? t.activeForm : t.subject),
+        t.blockedBy.length ? h('span', { class: 'wq-blocked' }, `after #${t.blockedBy.join(', #')}`) : null);
+      el.onclick = () => goToSession(r.key);
+      return el;
+    };
+    const mine = v.tasks.filter((t) => !t.owner);
+    const owners = [...new Set(v.tasks.filter((t) => t.owner).map((t) => t.owner!))];
+    const col = h('section', { class: 'wq-col', 'aria-label': r.name }, head);
+    if (!v.tasks.length) col.append(h('p', { class: 'wq-empty' }, 'No open tasks'));
+    col.append(...mine.map(item));
+    for (const o of owners) col.append(h('div', { class: 'wq-sub' }, h('span', { class: 'wq-owner' }, `↳ ${o}`), ...v.tasks.filter((t) => t.owner === o).map(item)));
+    return col;
+  };
+  const groups: HTMLElement[] = [];
+  const tags = allTags(running);
+  const grid = (list: Row[]) => h('div', { class: 'wq-grid' }, ...list.map(column));
+  if (tags.length) {
+    for (const t of tags) { const m = running.filter((r) => r.view!.tags.some((x) => tagKey(x) === tagKey(t))); if (m.length) groups.push(h('h3', { class: 'wq-group' }, t), grid(m)); }
+    const un = running.filter((r) => !r.view!.tags.length);
+    if (un.length) groups.push(h('h3', { class: 'wq-group' }, UNTAGGED), grid(un));
+  } else groups.push(grid(running));
+  box.replaceChildren(
+    h('div', {}, h('h2', {}, 'Work'), h('p', { class: 'lead' }, "Each running session's open task list (its TaskCreate / TaskUpdate steps), the current step on top. Click to open the session.")),
+    ...(running.length ? groups : [h('p', { class: 'empty' }, 'No session is running.')]));
 }
 
 // ---------- Messages tab ----------
@@ -1313,12 +1361,13 @@ function renderQueue(now: number): void {
   const badge = $('queue-badge');
   badge.hidden = blockedN === 0;
   badge.textContent = `${blockedN} blocked`;
-  for (const v of ['work', 'queue', 'msgs'] as const) {
+  for (const v of ['work', 'queue', 'msgs', 'work-q'] as const) {
     $(`view-${v}`).classList.toggle('on', view === v);
     $(`view-${v}`).setAttribute('aria-selected', String(view === v));
   }
   $('work-view').hidden = view !== 'work';
   renderMessages(now);
+  renderWorkQueue();
   const q = $('queue-view');
   q.hidden = view !== 'queue';
   if (view !== 'queue') return;
@@ -1461,6 +1510,7 @@ async function main(): Promise<void> {
   $('view-work').onclick = () => { view = 'work'; render(); };
   $('view-queue').onclick = () => { view = 'queue'; render(); };
   $('view-msgs').onclick = () => { view = 'msgs'; render(); };
+  $('view-work-q').onclick = () => { view = 'work-q'; render(); };
 
   ide.onSnapshot((s) => { snap = s; render(); if (!recent.hidden) renderRecent(); autoNameSessions(); syncNames(); });
   setInterval(syncNames, 3000); // an idle moment can come without a new snapshot (he clears his draft)

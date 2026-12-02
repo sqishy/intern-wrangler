@@ -50,6 +50,9 @@ export function childEnv(parent: NodeJS.ProcessEnv): Record<string, string> {
   // mintty) would describe the wrong terminal to the session. This terminal is xterm.js with 24-bit colour.
   for (const k of ['NO_COLOR', 'FORCE_COLOR', 'CLICOLOR', 'CLICOLOR_FORCE', 'TERMINAL_EMULATOR', 'TERM_SESSION_ID', 'TERM_PROGRAM',
     'TERM_PROGRAM_VERSION', 'WT_SESSION', 'WT_PROFILE_ID', 'COLORFGBG']) delete env[k];
+  // Claude Code's task list tools (TaskCreate / TaskUpdate / TaskList / TaskGet) are off unless this is set; the Work tab reads
+  // their lists (src/core/tasks.ts) and agent rule 7 asks for one.
+  env.CLAUDE_CODE_ENABLE_TODO_TOOLS = '1';
   env.TERM = 'xterm-256color';
   env.COLORTERM = 'truecolor';
   return env;

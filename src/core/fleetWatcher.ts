@@ -13,6 +13,7 @@ import { clearName, writeJson, listLocks, listNames, listTags, readOrder, listTi
 import { accountForUnknown } from './liveness';
 import { countWorkingSubagents } from './subagents';
 import { readClaudeSessions } from './claudeSessions';
+import { openTasks, type TaskItem } from './tasks';
 import { buildFeed, type FeedItem, type MsgLog } from './messages';
 import { buildQueue, type Chain, type QSession, type ResourceView } from './queue';
 import { accountLimits, levelFor, parseStatusSnapshot, pickContext, type ContextUse, type Level, type LimitView, type StatusSnapshot } from './usage';
@@ -26,6 +27,8 @@ export interface WatcherOptions {
   fleetDir: string;
   /** Claude Code's session registry (~/.claude/sessions); absent = not read. */
   claudeSessionsDir?: string;
+  /** Claude Code's task lists (~/.claude/tasks); absent = not read. */
+  tasksDir?: string;
   /** The Status order file in fleetDir (test runs use their own so they never reorder his). */
   orderFile?: string;
   /**
@@ -55,6 +58,7 @@ export function defaultWatcherOptions(): WatcherOptions {
     statusDir: path.join(claude, 'fleet', 'status'),
     fleetDir: path.join(claude, 'fleet'),
     claudeSessionsDir: path.join(claude, 'sessions'),
+    tasksDir: path.join(claude, 'tasks'),
     activeWithinMs: 24 * 3600_000,
     stalledAfterMs: 10 * 60_000,
     rescanMs: 15_000,
@@ -81,6 +85,8 @@ export interface SessionView {
   addressSource: 'user' | 'derived' | null;
   /** His tags for it (~/.claude/fleet/tags/), e.g. "minecraft builder". */
   tags: string[];
+  /** Its open tasks (Claude Code's task list; teammates' carry an owner), the one in progress first. */
+  tasks: TaskItem[];
   waitsOn: WaitFile['on'] | null;
   lastActivity: number;
   phaseSince: number;
@@ -129,6 +135,7 @@ export class FleetWatcher extends EventEmitter {
   private statusMtimes = new Map<string, number>(); // file name -> mtime read
   private statusDirty = true;
   private stateWatcher: fs.FSWatcher | null = null;
+  private tasksWatcher: fs.FSWatcher | null = null;
   private stateDirty = true;
   private tickets: TicketFile[] = [];
   private locks: LockFile[] = [];
@@ -160,6 +167,13 @@ export class FleetWatcher extends EventEmitter {
       this.emit('warn', `fs.watch failed on ${this.opts.projectsDir}: ${e}`);
     }
     this.watchEvents();
+    // Task lists change without a transcript line (TaskUpdate writes its file): look again at most every 2 s.
+    if (this.opts.tasksDir) {
+      try {
+        fs.mkdirSync(this.opts.tasksDir, { recursive: true });
+        this.tasksWatcher = fs.watch(this.opts.tasksDir, { recursive: true }, (_ev, name) => { if (name && String(name).endsWith('.json')) this.scheduleSubagents(); });
+      } catch { this.tasksWatcher = null; }
+    }
     this.rescanTimer = setInterval(() => this.rescan(), this.opts.rescanMs);
   }
 
@@ -168,6 +182,7 @@ export class FleetWatcher extends EventEmitter {
     this.eventsWatcher?.close();
     this.statusWatcher?.close();
     this.stateWatcher?.close();
+    this.tasksWatcher?.close();
     if (this.timer) clearTimeout(this.timer);
     if (this.subagentTimer) clearTimeout(this.subagentTimer);
     if (this.rescanTimer) clearInterval(this.rescanTimer);
@@ -390,6 +405,7 @@ export class FleetWatcher extends EventEmitter {
         model: s.model, contextTokens: s.contextTokens, context, contextLevel: levelFor(context?.pct), interrupted: s.interrupted,
         midTurn: !s.ended && (s.phase === 'working' || !!s.permission), backgroundTasks: s.backgroundTasks, subagents,
         tags: this.tags.get(s.sessionId) ?? [],
+        tasks: this.opts.tasksDir && !s.ended ? openTasks(this.opts.tasksDir, s.sessionId) : [],
         address: registry.get(s.sessionId)?.name ?? null,
         addressSource: ((src: string | undefined) => (src === 'user' || src === 'derived' ? src : null))(registry.get(s.sessionId)?.nameSource),
         liveness, pid: s.pid,
@@ -472,7 +488,7 @@ export class FleetWatcher extends EventEmitter {
     const snap = this.snapshot(now);
     // Skip identical snapshots (ignoring time) so the renderer only redraws on change; a forced publish
     // still goes out so "since" labels and the stalled clock move.
-    const key = JSON.stringify(snap.sessions.map((s) => [s.sessionId, s.status, s.subagents, s.address, s.tags, s.liveness, s.lastActivity, s.title, s.currentTool, s.context?.tokens, s.context?.pct])) +
+    const key = JSON.stringify(snap.sessions.map((s) => [s.sessionId, s.status, s.subagents, s.address, s.tags, s.tasks, s.liveness, s.lastActivity, s.title, s.currentTool, s.context?.tokens, s.context?.pct])) +
       JSON.stringify(snap.tickets.map((t) => [t.key, t.kind, t.since])) + JSON.stringify(snap.limits) + JSON.stringify(snap.names) + JSON.stringify(snap.order) + JSON.stringify(snap.messages.map((m) => [m.key, m.status, m.flags.length])) +
       JSON.stringify(snap.chains.map((c) => [c.from, c.verdict, c.steps.length])) + JSON.stringify(snap.resources.map((r) => [r.key, r.holderId, r.queue.length, r.stuck]));
     if (!force && key === this.lastSnapshotKey) return;
