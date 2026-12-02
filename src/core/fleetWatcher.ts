@@ -9,10 +9,13 @@ import {
   applyHookEvent, applyRawLine, deriveStatus, newSession, ticketFor,
   type HookEvent, type SessionState, type Status, type Ticket,
 } from './transcript';
+import { accountLimits, levelFor, parseStatusSnapshot, pickContext, type ContextUse, type Level, type LimitView, type StatusSnapshot } from './usage';
 
 export interface WatcherOptions {
   projectsDir: string;
   eventsFile: string;
+  /** Status-line snapshots (hooks/statusline_tap.py): <session_id>.json */
+  statusDir: string;
   /** Only sessions with activity this recent are tracked. */
   activeWithinMs: number;
   stalledAfterMs: number;
@@ -27,6 +30,7 @@ export function defaultWatcherOptions(): WatcherOptions {
   return {
     projectsDir: path.join(claude, 'projects'),
     eventsFile: path.join(claude, 'fleet', 'events.jsonl'),
+    statusDir: path.join(claude, 'fleet', 'status'),
     activeWithinMs: 24 * 3600_000,
     stalledAfterMs: 10 * 60_000,
     rescanMs: 15_000,
@@ -48,10 +52,12 @@ export interface SessionView {
   lastPrompt: string | null;
   model: string | null;
   contextTokens: number | null;
+  context: ContextUse | null; // status-line figure when fresh, else the transcript's
+  contextLevel: Level;
   interrupted: boolean;
 }
 
-export interface Snapshot { at: number; sessions: SessionView[]; tickets: Ticket[] }
+export interface Snapshot { at: number; sessions: SessionView[]; tickets: Ticket[]; limits: LimitView[] }
 
 interface Tracked { state: SessionState; tailer: LineTailer; slug: string }
 
@@ -69,6 +75,10 @@ export class FleetWatcher extends EventEmitter {
   private rescanTimer: NodeJS.Timeout | null = null;
   private fsWatcher: fs.FSWatcher | null = null;
   private eventsWatcher: fs.FSWatcher | null = null;
+  private statusWatcher: fs.FSWatcher | null = null;
+  private statusSnaps = new Map<string, StatusSnapshot>(); // by session id
+  private statusMtimes = new Map<string, number>(); // file name -> mtime read
+  private statusDirty = true;
   private lastSnapshotKey = '';
 
   constructor(readonly opts: WatcherOptions = defaultWatcherOptions()) {
@@ -97,6 +107,7 @@ export class FleetWatcher extends EventEmitter {
   stop(): void {
     this.fsWatcher?.close();
     this.eventsWatcher?.close();
+    this.statusWatcher?.close();
     if (this.timer) clearTimeout(this.timer);
     if (this.rescanTimer) clearInterval(this.rescanTimer);
   }
@@ -110,6 +121,35 @@ export class FleetWatcher extends EventEmitter {
     } catch {
       // The fleet folder does not exist until a hook writes to it; rescan() retries.
       this.eventsWatcher = null;
+    }
+  }
+
+  private watchStatus(): void {
+    try {
+      this.statusWatcher = fs.watch(this.opts.statusDir, (_ev, name) => {
+        if (name && name.toString().endsWith('.json')) { this.statusDirty = true; this.schedule(); }
+      });
+    } catch {
+      this.statusWatcher = null; // created by the first status-line run; rescan() retries
+    }
+  }
+
+  /** Read status snapshots whose files changed since the last read (small files; only changed ones are parsed). */
+  private readStatus(now: number): void {
+    let names: string[];
+    try { names = fs.readdirSync(this.opts.statusDir); } catch { return; }
+    for (const n of names) {
+      if (!n.endsWith('.json')) continue;
+      const f = path.join(this.opts.statusDir, n);
+      let mtime: number;
+      try { mtime = fs.statSync(f).mtimeMs; } catch { continue; }
+      if (this.statusMtimes.get(n) === mtime || now - mtime > this.opts.activeWithinMs) continue;
+      let raw: string;
+      try { raw = fs.readFileSync(f, 'utf8'); } catch { continue; }
+      const s = parseStatusSnapshot(raw);
+      if (!s) continue;
+      this.statusMtimes.set(n, mtime);
+      this.statusSnaps.set(s.session_id, s);
     }
   }
 
@@ -144,7 +184,9 @@ export class FleetWatcher extends EventEmitter {
       }
     }
     if (!this.eventsWatcher) this.watchEvents();
+    if (!this.statusWatcher) this.watchStatus();
     this.eventsDirty = true;
+    this.statusDirty = true;
     this.flush(true);
   }
 
@@ -179,6 +221,7 @@ export class FleetWatcher extends EventEmitter {
       }
     }
     this.dirty.clear();
+    if (this.statusDirty) { this.statusDirty = false; this.readStatus(now); }
     if (this.eventsDirty) { this.eventsDirty = false; this.readEvents(now); }
     this.publish(now, force);
   }
@@ -208,27 +251,28 @@ export class FleetWatcher extends EventEmitter {
       const s = t.state;
       if (s.lastActivity === 0) continue;
       const status = deriveStatus(s, now, { stalledAfterMs: this.opts.stalledAfterMs });
+      const context = pickContext(this.statusSnaps.get(s.sessionId), s.contextTokens, s.model, s.contextAt);
       sessions.push({
         sessionId: s.sessionId, file,
         project: s.cwd ? path.basename(s.cwd) : t.slug,
         cwd: s.cwd, title: s.title, status, lastActivity: s.lastActivity, phaseSince: s.phaseSince,
         currentTool: s.currentTool, lastAssistantText: s.lastAssistantText, lastPrompt: s.lastPrompt,
-        model: s.model, contextTokens: s.contextTokens, interrupted: s.interrupted,
+        model: s.model, contextTokens: s.contextTokens, context, contextLevel: levelFor(context?.pct), interrupted: s.interrupted,
       });
       const tk = ticketFor(s);
       if (tk) tickets.push(tk);
     }
     sessions.sort((a, b) => b.lastActivity - a.lastActivity);
     tickets.sort((a, b) => a.since - b.since); // longest wait first
-    return { at: now, sessions, tickets };
+    return { at: now, sessions, tickets, limits: accountLimits(this.statusSnaps.values(), now) };
   }
 
   private publish(now: number, force: boolean): void {
     const snap = this.snapshot(now);
     // Skip identical snapshots (ignoring time) so the renderer only redraws on change; a forced publish
     // still goes out so "since" labels and the stalled clock move.
-    const key = JSON.stringify(snap.sessions.map((s) => [s.sessionId, s.status, s.lastActivity, s.title, s.currentTool, s.contextTokens])) +
-      JSON.stringify(snap.tickets.map((t) => [t.sessionId, t.kind, t.since]));
+    const key = JSON.stringify(snap.sessions.map((s) => [s.sessionId, s.status, s.lastActivity, s.title, s.currentTool, s.context?.tokens, s.context?.pct])) +
+      JSON.stringify(snap.tickets.map((t) => [t.sessionId, t.kind, t.since])) + JSON.stringify(snap.limits);
     if (!force && key === this.lastSnapshotKey) return;
     const prev = this.lastSnapshotKey;
     this.lastSnapshotKey = key;

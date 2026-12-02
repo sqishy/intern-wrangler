@@ -80,3 +80,9 @@ button, input { font-family: inherit; }
 .q-ask { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; line-height: 1.55; color: #f3f4f6; background: #2a2117; border-left: 3px solid var(--amber); padding: 12px 14px; border-radius: 4px; }
 .q-foot { padding: 12px 18px 16px; border-top: 1px solid var(--line2); background: #15171a; color: var(--soft); font-size: 13px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .q-foot button { min-height: 40px; padding: 0 16px; border-radius: 6px; border: 0; background: var(--amber); color: #1a1204; font-weight: 700; cursor: pointer; }
+/* dark scrollbars */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #2f333a; border-radius: 5px; }
+::-webkit-scrollbar-thumb:hover { background: #3a3e45; }
+.pill.usage { gap: 4px; }

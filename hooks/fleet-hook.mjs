@@ -17,6 +17,7 @@ function main(raw) {
   const e = { ts: Date.now(), event: p.hook_event_name ?? process.argv[2] ?? 'unknown' };
   for (const k of KEEP) if (p[k] !== undefined && k !== 'hook_event_name') e[k] = p[k];
   if (typeof p.prompt === 'string') e.prompt = p.prompt.slice(0, 300);
+  if (typeof p.last_assistant_message === 'string') e.last_assistant_message = p.last_assistant_message.slice(-4000);
   const dir = process.env.AGENT_IDE_FLEET_DIR || join(homedir(), '.claude', 'fleet');
   mkdirSync(dir, { recursive: true });
   // One write per line, under the size where appends stay whole on Windows and POSIX.

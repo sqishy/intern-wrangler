@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { WebglAddon } from '@xterm/addon-webgl';
 import type { Snapshot, SessionView } from '../core/fleetWatcher';
 import type { Ticket } from '../core/transcript';
+import { formatContext, formatReset, type ContextUse, type Level } from '../core/usage';
 
 interface HostedTab { id: string; sessionId: string; cwd: string; pid: number; alive: boolean }
 interface IdeApi {
@@ -37,7 +38,7 @@ const SUMMARY_ORDER = ['you', 'working', 'stalled', 'finished'];
 // ---------- state ----------
 interface Tab { id: string; sessionId: string; cwd: string; alive: boolean; term: Terminal; fit: FitAddon; pane: HTMLDivElement; renderer: 'webgl' | 'dom' }
 const tabs = new Map<string, Tab>();
-let snap: Snapshot = { at: Date.now(), sessions: [], tickets: [] };
+let snap: Snapshot = { at: Date.now(), sessions: [], tickets: [], limits: [] };
 let selected: { kind: 'tab'; id: string } | { kind: 'external'; sessionId: string } | null = null;
 let openTicket: string | null = null; // sessionId of the ticket shown in the question pane
 let defaults = { cwd: '', renderer: 'webgl' };
@@ -61,7 +62,15 @@ function ago(ms: number, now = Date.now()): string {
 }
 const tabBySession = (sid: string) => [...tabs.values()].find((t) => t.sessionId === sid);
 function displayName(s: SessionView): string { return s.title ?? s.project; }
-function kTokens(n: number | null): string { return n == null ? '' : `${Math.round(n / 1000)}k context`; }
+const LEVEL_COLOR: Record<Level, string> = { normal: '#d4d7dc', amber: '#f5a04a', red: '#ef6b5f' };
+function kOrM(n: number): string { return n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(1)}M` : `${Math.round(n / 1000)}k`; }
+/** "context 22% used (220k of 1M)" / "context 57k tokens (window unknown)" */
+function contextTip(c: ContextUse | null | undefined): string {
+  if (!c) return 'context: no figure yet';
+  const src = c.source === 'statusline' ? 'from the status line' : 'from the transcript';
+  return c.pct != null && c.window ? `context ${Math.round(c.pct)}% used (${kOrM(c.tokens)} of ${kOrM(c.window)}, ${src})`
+    : `context ${kOrM(c.tokens)} tokens (window unknown, ${src})`;
+}
 
 // ---------- terminals ----------
 function createTerminal(tab: HostedTab): Tab {
@@ -186,6 +195,13 @@ function render(): void {
   const sum = $('summary');
   sum.replaceChildren(...SUMMARY_ORDER.map((k) => ({ k, n: all.filter((r) => r.status === k).length })).filter((x) => x.n > 0)
     .map(({ k, n }) => h('span', { class: 'pill' }, dot(STATES[k].color), h('strong', {}, String(n)), ' ' + STATES[k].label)));
+  // account-wide usage, from the newest status-line snapshot; nothing when there is none
+  for (const l of snap.limits) {
+    const pct = h('strong', {}, `${l.pct}% used`);
+    pct.style.color = LEVEL_COLOR[l.level];
+    sum.append(h('span', { class: 'pill usage', title: 'Account-wide, from the Claude Code status line' },
+      `${l.label} `, pct, l.resetsAt ? ` · resets ${formatReset(l.resetsAt, now)}` : ''));
+  }
 
   // status column
   const list = $('status-list');
@@ -196,8 +212,13 @@ function render(): void {
     const tag = r.hosted ? null : h('span', { class: 'row-tag', title: 'Started outside the app: read-only' }, 'read-only');
     const label = h('span', { class: 'row-label' }, st.label);
     label.style.color = st.color;
-    const ctx = r.view?.contextTokens ? h('span', { class: 'muted', style: 'font-weight:400' }, ` · ${kTokens(r.view.contextTokens)}`) : null;
-    if (ctx) label.append(ctx);
+    const c = r.view?.context;
+    if (c) {
+      const pct = h('span', { style: 'font-weight:500' }, ` (${formatContext(c)})`);
+      pct.style.color = LEVEL_COLOR[r.view!.contextLevel];
+      label.append(pct);
+    }
+    label.title = contextTip(c);
     const b = h('button', { type: 'button', class: 'row' + (sel ? ' sel' : ''), 'aria-pressed': String(sel) },
       dot(st.color),
       h('span', { class: 'row-body' },
@@ -217,7 +238,8 @@ function render(): void {
     const sel = selected?.kind === 'tab' && selected.id === t.id;
     const x = h('button', { type: 'button', class: 'x', 'aria-label': 'Close tab', title: 'Close tab (ends the session)' }, '×');
     x.onclick = (e) => { e.stopPropagation(); closeTab(t.id); };
-    const b = h('button', { type: 'button', role: 'tab', class: 'tab' + (sel ? ' sel' : ''), 'aria-selected': String(sel), 'aria-label': `${r?.name ?? t.id}, ${st.label.toLowerCase()}` },
+    const tip = `${r?.name ?? shortPath(t.cwd)}: ${st.label}, ${contextTip(r?.view?.context)}`;
+    const b = h('button', { type: 'button', role: 'tab', class: 'tab' + (sel ? ' sel' : ''), 'aria-selected': String(sel), 'aria-label': `${r?.name ?? t.id}, ${st.label.toLowerCase()}`, title: tip },
       dot(st.color), r?.name ?? shortPath(t.cwd), r?.status === 'you' ? h('span', { class: 'q', 'aria-hidden': 'true' }, '?') : null, x);
     b.onclick = () => select({ kind: 'tab', id: t.id });
     return b;

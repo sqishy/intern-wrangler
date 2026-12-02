@@ -42,11 +42,50 @@ Common: `session_id`, `transcript_path`, `cwd`, `hook_event_name`, `permission_m
 - UserPromptSubmit: `prompt`.
 - Notification: `notification_type: "permission_prompt"`, `message: "Claude needs your permission"` (generic: the ticket title comes from
   the transcript's pending tool call instead, e.g. "Allow Bash: mkdir x?").
-- Stop: `stop_hook_active`.
-- SessionEnd: `reason` (`other` when the pty was killed).
+- Stop: `stop_hook_active`, `last_assistant_message` (kept, last 4000 chars: the app takes the final message and the "ended in a
+  question" check from it without waiting for the transcript line), `background_tasks` (not kept yet).
+- SessionEnd: `reason` (`other` when the pty was killed). Its default timeout is only 1.5 s: keep the hook trivial.
 `hooks/fleet-hook.mjs` keeps a whitelist of these fields (never tool inputs) and stamps `ts` (ms). Node start-up makes each hook ~70 ms.
+The hooks are marked `"async": true` (no blocking, no enforced timeout); they print nothing and exit 0.
+
+From the hooks docs (https://code.claude.com/docs/en/hooks, via the lead):
+- Notification types: `permission_prompt`, `idle_prompt`, `agent_needs_input`, `elicitation_dialog`, ... The app treats
+  `permission_prompt` as a Permission ticket, `agent_needs_input` and `elicitation_dialog` as Decision tickets, and ignores `idle_prompt`.
+- SessionStart `source` also has `fork`. UserPromptSubmit and Stop ignore matchers. Subagent hooks add `agent_id` / `agent_type`.
+- Shell-form hook commands run in Git Bash on this machine; an exec form with `"args"` skips the shell (faster). Not used yet.
+- **Later idea, not built:** a `PermissionRequest` hook (input `tool_name`, `tool_input`; can answer allow/deny through
+  `hookSpecificOutput.decision.behavior`) could let the question pane answer permission prompts directly instead of typing into the tab.
+
+## Status-line JSON and the tap (checked live 2026-12-02)
+
+Claude Code sends the status-line command a JSON on stdin with (among others) `session_id`, `transcript_path`, `cwd`, `model.id` /
+`model.display_name`, `version`, `effort.level`, `workspace`, `cost`, `prompt_cache`, `exceeds_200k_tokens`, and:
+- `context_window`: `context_window_size` (1000000 for `claude-opus-5-5`), `used_percentage` (integer), `remaining_percentage`,
+  `total_input_tokens`, `total_output_tokens`, `current_usage` {`input_tokens`, `output_tokens`, `cache_creation_input_tokens`,
+  `cache_read_input_tokens`} (null, with null percentages, before the first reply).
+- `rate_limits`: `seven_day` / `five_hour` {`used_percentage`, `resets_at` (epoch seconds)}; only the ones the account has
+  (today only `seven_day` appeared).
+Checked: `used_percentage` = (input + cache read + cache write) ÷ window; output tokens are not counted (57,364 of 1M = 6%).
+
+`hooks/statusline_tap.py` saves a whitelist of those fields plus `ts` to `~/.claude/fleet/status/<session_id>.json` (write to a temp file,
+then rename), then runs the real status line on the same JSON: `python <x>.py` runs inside the same Python process (runpy), anything
+else as a child process. A failed write is swallowed. Cost: ~20 ms on top of his statusline.py (about 95 ms vs 75 ms, Python start-up
+dominates). Hosted tabs already use it through `--settings` (the app reads his `statusLine.command` and puts it after the tap).
+
+Context % per session: the status-line snapshot when it is not older than the transcript's newest usage (minus 5 s), else the transcript:
+newest assistant `usage` (input + cache read + cache write) ÷ a small window table in `src/core/usage.ts` (`[1m]` suffix and
+`claude-opus-5-5` = 1M; Opus 5.5 ids carry no 1M marker; unknown models such as `claude-fable-5-2` show the token count, "57k").
+A `compact_boundary` line carries `compactMetadata.postTokens`, so the figure drops at once after /compact; checked on real transcripts
+(180,986 -> 16,676 at the boundary -> 68,145 at the next reply; auto-compacts seen at 238k-422k on the 1M model).
+The header's week / 5-hour figures come from the newest snapshot of any session (the limits are account-wide); a limit whose reset time
+has passed is not shown, and nothing is shown without a snapshot.
 
 ## Gotchas
+
+- **He may be running the app while an agent tests it.** A test window that pops up over his work gets closed (it happened: the test app
+  quit 5 s after start). Test runs use `--hidden` (the window paints off screen; `capturePage` and WebGL still work) and `--dev-control`
+  gives them their own profile (`scratch/userdata-dev`), so two copies never fight over the cache ("Unable to move the cache: Access is
+  denied") or the settings file. Hosted tabs from his copy and a test copy both write to the same `~/.claude/fleet/`, which is fine.
 
 - **Inherited session variables.** If the app is started from inside a Claude Code session (as when an agent tests it), the env has
   `CLAUDECODE`, `CLAUDE_CODE_CHILD_SESSION`, `CLAUDE_CODE_MESSAGING_SOCKET`, ... A `claude` started with those thinks it is a child:
@@ -78,6 +117,6 @@ No stutter test with audio has been possible from here; the user should run musi
 
 ## Dev control (for agents testing the app)
 
-`npm run build && electron . --dev-control=47011 --cpu-log=scratch/cpu.csv`, then `curl 127.0.0.1:47011/spawn`, `/type?tab=t1&text=...`,
+`npm run build && electron . --hidden --dev-control=47011 --cpu-log=scratch/cpu.csv`, then `curl 127.0.0.1:47011/spawn`, `/type?tab=t1&text=...`,
 `/shot?name=x` (PNG in `scratch/shots/`), `/phase?name=...`, `/eval?js=...`, `/quit`. See `src/main/devControl.ts`. Only listens on
 127.0.0.1 and only with the flag.

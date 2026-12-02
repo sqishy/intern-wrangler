@@ -35,8 +35,9 @@ describe('FleetWatcher', () => {
     const twoDaysAgo = new Date(Date.now() - 48 * 3600_000);
     fs.utimesSync(old, twoDaysAgo, twoDaysAgo);
     const events = path.join(root, 'fleet', 'events.jsonl');
+    const statusDir = path.join(root, 'fleet', 'status');
 
-    w = new FleetWatcher({ projectsDir: projects, eventsFile: events, activeWithinMs: 24 * 3600_000, stalledAfterMs: 600_000, rescanMs: 500, debounceMs: 20 });
+    w = new FleetWatcher({ projectsDir: projects, eventsFile: events, statusDir, activeWithinMs: 24 * 3600_000, stalledAfterMs: 600_000, rescanMs: 500, debounceMs: 20 });
     const first = nextSnapshot(w, (s) => s.sessions.length > 0);
     w.start();
     let snap = await first;
@@ -56,5 +57,16 @@ describe('FleetWatcher', () => {
     fs.appendFileSync(events, JSON.stringify({ ts: Date.now() + 1000, event: 'UserPromptSubmit', session_id: 'S1' }) + '\n');
     snap = await working;
     expect(snap.tickets).toEqual([]);
+
+    // A status-line snapshot gives the exact context figure and the account limits.
+    const withCtx = nextSnapshot(w, (s) => s.sessions[0]?.context?.source === 'statusline');
+    fs.mkdirSync(statusDir, { recursive: true });
+    fs.writeFileSync(path.join(statusDir, 'S1.json'), JSON.stringify({ ts: Date.now() + 5000, session_id: 'S1',
+      context_window: { context_window_size: 1000000, used_percentage: 75, current_usage: { input_tokens: 750000 } },
+      rate_limits: { seven_day: { used_percentage: 80, resets_at: Math.floor(Date.now() / 1000) + 86400 } } }));
+    snap = await withCtx;
+    expect(snap.sessions[0].context!.pct).toBe(75);
+    expect(snap.sessions[0].contextLevel).toBe('amber');
+    expect(snap.limits.map((l) => [l.label, l.pct])).toEqual([['Week', 80]]);
   });
 });

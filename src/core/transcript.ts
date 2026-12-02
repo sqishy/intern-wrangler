@@ -22,18 +22,19 @@ export interface SessionState {
   lastPrompt: string | null; // newest real prompt from the user
   endedInQuestion: boolean; // the last finished turn ended with a question to the user
   interrupted: boolean; // the last turn was stopped by the user (Esc)
-  permission: { since: number; message: string } | null; // from a Notification hook
+  permission: { since: number; message: string; type: string } | null; // from a Notification hook (needs the user)
   ended: boolean; // SessionEnd hook seen, and no transcript line since
   endedAt: number;
   model: string | null; // model of the newest real assistant message
   contextTokens: number | null; // prompt size of the newest assistant message (input + cache read + cache write)
+  contextAt: number; // when contextTokens was last set
 }
 
 export function newSession(sessionId: string): SessionState {
   return {
     sessionId, cwd: null, title: null, aiTitle: null, customTitle: null, agentName: null,
     lastActivity: 0, lastLineAt: 0, phase: 'idle', phaseSince: 0, currentTool: null, currentToolInput: null, lastAssistantText: null,
-    lastPrompt: null, endedInQuestion: false, interrupted: false, permission: null, ended: false, endedAt: 0, model: null, contextTokens: null,
+    lastPrompt: null, endedInQuestion: false, interrupted: false, permission: null, ended: false, endedAt: 0, model: null, contextTokens: null, contextAt: 0,
   };
 }
 
@@ -105,6 +106,11 @@ export function applyLine(s: SessionState, o: Record<string, unknown>, now: numb
       s.lastActivity = Math.max(s.lastActivity, at);
       // turn_duration is written when a turn ends.
       if (o.subtype === 'turn_duration') { setPhase(s, 'idle', at); s.currentTool = null; s.currentToolInput = null; }
+      // After /compact (or auto-compact) the context drops at once; the next assistant usage confirms it.
+      if (o.subtype === 'compact_boundary') {
+        const post = (o.compactMetadata as { postTokens?: unknown } | undefined)?.postTokens;
+        if (typeof post === 'number') { s.contextTokens = post; s.contextAt = at; }
+      }
       return;
     }
     case 'attachment':
@@ -142,6 +148,7 @@ export function applyLine(s: SessionState, o: Record<string, unknown>, now: numb
       if (!synthetic && msg.usage) {
         const n = (k: string) => (typeof msg.usage![k] === 'number' ? (msg.usage![k] as number) : 0);
         s.contextTokens = n('input_tokens') + n('cache_read_input_tokens') + n('cache_creation_input_tokens');
+        s.contextAt = at;
         if (msg.model) s.model = msg.model;
       }
       const text = textOf(msg.content).trim();
@@ -188,7 +195,10 @@ export interface HookEvent {
   message?: string;
   source?: string;
   reason?: string;
+  last_assistant_message?: string; // Stop
 }
+
+const NEEDS_USER = new Set(['permission_prompt', 'elicitation_dialog', 'agent_needs_input']);
 
 export function applyHookEvent(s: SessionState, e: HookEvent): void {
   s.lastActivity = Math.max(s.lastActivity, e.ts);
@@ -206,13 +216,20 @@ export function applyHookEvent(s: SessionState, e: HookEvent): void {
       setPhase(s, 'working', e.ts);
       return;
     case 'Notification': {
-      const isPermission = e.notification_type === 'permission_prompt' ||
-        (!e.notification_type && /permission/i.test(e.message ?? ''));
-      if (isPermission) s.permission = { since: e.ts, message: e.message ?? 'Permission needed' };
+      // permission_prompt, elicitation_dialog (an MCP server asks), agent_needs_input: all wait on the user.
+      // idle_prompt only says the session has sat idle; the transcript already knows that.
+      const type = e.notification_type ?? (/permission/i.test(e.message ?? '') ? 'permission_prompt' : '');
+      if (NEEDS_USER.has(type)) s.permission = { since: e.ts, message: e.message ?? 'Waiting for you', type };
       return;
     }
     case 'Stop':
       s.permission = null;
+      // Stop carries the final message: no need to wait for the transcript line.
+      if (typeof e.last_assistant_message === 'string' && e.last_assistant_message.trim()) {
+        s.lastAssistantText = e.last_assistant_message.trim();
+        s.endedInQuestion = endsInQuestion(s.lastAssistantText);
+        s.interrupted = false;
+      }
       setPhase(s, 'idle', e.ts);
       s.currentTool = null; s.currentToolInput = null;
       return;
@@ -253,6 +270,9 @@ export function ticketFor(s: SessionState): Ticket | null {
   if (s.ended) return null;
   if (s.permission) {
     // The hook's message is generic ("Claude needs your permission"); the transcript knows which tool and what for.
+    if (s.permission.type !== 'permission_prompt') {
+      return { sessionId: s.sessionId, kind: 'decision', since: s.permission.since, title: s.permission.message, context: s.lastAssistantText ?? '' };
+    }
     const title = s.currentTool ? `Allow ${s.currentTool}${s.currentToolInput ? ': ' + s.currentToolInput : ''}?` : s.permission.message;
     return { sessionId: s.sessionId, kind: 'permission', since: s.permission.since, title, context: s.lastAssistantText ?? '' };
   }

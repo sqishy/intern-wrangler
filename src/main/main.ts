@@ -21,10 +21,30 @@ let win: BrowserWindow | null = null;
 let lastSnapshot: Snapshot | null = null;
 const notified = new Set<string>(); // tickets already announced: sessionId + since
 
+/** The user's own status-line command (read-only), split into words, so the tap can run it after saving its snapshot. */
+function userStatusLine(): string[] {
+  try {
+    const s = JSON.parse(fs.readFileSync(path.join(app.getPath('home'), '.claude', 'settings.json'), 'utf8'));
+    const cmd = s?.statusLine?.type === 'command' ? String(s.statusLine.command ?? '') : '';
+    return cmd.match(/"[^"]*"|\S+/g) ?? [];
+  } catch {
+    return [];
+  }
+}
+
+// Settings passed to hosted sessions with --settings (per process; nothing global is touched): the fleet hooks, and the
+// status line wrapped in the tap so the app gets exact context and usage figures while the status line looks the same.
 function writeHookSettings(): string {
-  const hook = path.join(ROOT, 'hooks', 'fleet-hook.mjs').replace(/\\/g, '/');
-  const entry = [{ hooks: [{ type: 'command', command: `node "${hook}"`, timeout: 10 }] }];
-  const settings = { hooks: { SessionStart: entry, UserPromptSubmit: entry, Notification: entry, Stop: entry, SessionEnd: entry } };
+  const fwd = (p: string) => p.replace(/\\/g, '/');
+  const hook = fwd(path.join(ROOT, 'hooks', 'fleet-hook.mjs'));
+  const tap = fwd(path.join(ROOT, 'hooks', 'statusline_tap.py'));
+  // async: logging must never hold a session up.
+  const entry = [{ hooks: [{ type: 'command', command: `node "${hook}"`, async: true, timeout: 10 }] }];
+  const downstream = userStatusLine().join(' ');
+  const settings = {
+    hooks: { SessionStart: entry, UserPromptSubmit: entry, Notification: entry, Stop: entry, SessionEnd: entry },
+    statusLine: { type: 'command', command: `python "${tap}"${downstream ? ' ' + downstream : ''}` },
+  };
   const file = path.join(app.getPath('userData'), 'fleet-hooks.settings.json');
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(settings, null, 2));
@@ -34,7 +54,9 @@ function writeHookSettings(): string {
 function createWindow(): void {
   win = new BrowserWindow({
     width: 1600, height: 960, backgroundColor: '#141517', title: 'Agent IDE', show: !flag('hidden'),
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+    // --hidden: test runs paint off screen (capturePage still works) instead of popping a window over his work.
+    paintWhenInitiallyHidden: true,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: !flag('hidden') },
   });
   win.setMenuBarVisibility(false);
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'), { query: { renderer: termRenderer } });
@@ -63,6 +85,9 @@ function notifyNewTickets(snap: Snapshot, initial: boolean): void {
     console.log(`[notify] ${name}: ${t.title.slice(0, 80)}`);
   }
 }
+
+// Test runs (--dev-control) keep their own profile, so they never share a cache or settings file with his running copy.
+if (flag('dev-control')) app.setPath('userData', path.join(SCRATCH, 'userdata-dev'));
 
 app.whenReady().then(() => {
   app.setAppUserModelId('agent-ide'); // Windows needs this for notifications
