@@ -507,3 +507,12 @@ and the most recently active of them are kept). Checked on his machine (read-onl
   image and wait for Claude Code to read it, while he may be copying something himself. Saved files are reliable and never touch his
   clipboard. The fleet folder rather than the session's folder: no stray files in his repos (`git status` stays clean).
 - Sending follows the same rule as text: it types into the tab's input like Send always did.
+
+## Stutter marker (2026-12-02)
+
+- Ctrl+Alt+M (Electron `globalShortcut`, works while the app runs, also unfocused) or the header's "Mark stutter" button appends
+  `HH:mm:ss,_MARK_,0,0,0` to `E:/cpu-log/cpu-YYYY-MM-DD.csv` (the lead's per-second CPU logger; the file and its header line are created
+  if missing, so it works without the logger) and the button flashes "Marked 2:43:01 pm" for 4 s. `src/main/stutterMark.ts`.
+- Test runs (`--dev-control`) do not register the global key (his copy owns it) and write to `scratch/cpu-log` instead. Checked there:
+  the button wrote the line and flashed. The global key itself is only live in his copy; if another program holds Ctrl+Alt+M the app
+  logs "[mark] Ctrl+Alt+M is taken".

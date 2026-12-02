@@ -68,6 +68,9 @@ button, input { font-family: inherit; }
 .tab.renaming { cursor: text; padding: 3px 6px; }
 .rename-input { font: inherit; font-size: 13px; color: #fff; background: var(--term); border: 1px solid var(--tab-sel-border); border-radius: 4px; padding: 2px 6px; min-width: 12ch; width: 22ch; max-width: 100%; outline: none; }
 .row-name .rename-input { width: 100%; font-family: var(--mono); }
+.mark-btn { margin-left: 10px; font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid #343840; background: transparent; color: var(--soft); cursor: pointer; white-space: nowrap; }
+.mark-btn:hover { border-color: var(--tab-sel-border); color: var(--text); }
+.mark-btn.marked { border-color: #4ec98a; color: #4ec98a; }
 .tag-bar { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; padding: 0 12px 8px; }
 .tag-chip { font-size: 12px; padding: 2px 9px; border-radius: 999px; border: 1px solid #343840; background: transparent; color: var(--soft); cursor: pointer; }
 .tag-chip.on { background: var(--tab-sel); border-color: var(--tab-sel-border); color: #fff; }

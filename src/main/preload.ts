@@ -35,6 +35,8 @@ contextBridge.exposeInMainWorld('ide', {
   postMessage: (to: string, text: string) => ipcRenderer.invoke('msg:post', to, text),
   suggestName: (sessionId: string) => ipcRenderer.invoke('session:suggestName', sessionId),
   savePasted: (sessionId: string, images: { type: string; data: Uint8Array }[]) => ipcRenderer.invoke('pasted:save', sessionId, images),
+  markStutter: () => ipcRenderer.invoke('stutter:mark'),
+  onStutterMarked: on('stutter:marked'),
   setOrder: (order: string[]) => ipcRenderer.invoke('order:set', order),
   setTags: (sessionId: string, tags: string[]) => ipcRenderer.invoke('session:tags', sessionId, tags),
   rename: (sessionId: string, name: string) => ipcRenderer.invoke('session:rename', sessionId, name),

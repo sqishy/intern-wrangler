@@ -43,6 +43,8 @@ interface IdeApi extends LinkApi, ViewerApi {
   postMessage(to: string, text: string): Promise<{ ok: boolean; detail: string }>;
   setTags(sessionId: string, tags: string[]): Promise<string[]>;
   setOrder(order: string[]): Promise<boolean>;
+  markStutter(): Promise<{ ok: boolean; at: number; file: string; error: string }>;
+  onStutterMarked(cb: (r: { ok: boolean; at: number; file: string; error: string }) => void): () => void;
   suggestName(sessionId: string): Promise<{ ok: boolean; name: string; detail: string }>;
   savePasted(sessionId: string, images: { type: string; data: Uint8Array }[]): Promise<{ paths: string[]; error: string }>;
 }
@@ -1429,6 +1431,17 @@ function renderHostUpdate(u: { waitingFor: string[]; live: number } | null): voi
 // ---------- wiring ----------
 async function main(): Promise<void> {
   initTabStrip();
+  // Stutter marker: the header button, or Ctrl+Alt+M from anywhere (the main process writes the line and tells us).
+  let markTimer = 0;
+  const markBtn = $('mark-stutter');
+  ide.onStutterMarked((r) => {
+    markBtn.textContent = r.ok ? `Marked ${new Date(r.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit' }).toLowerCase()}` : 'Mark failed';
+    markBtn.classList.toggle('marked', r.ok);
+    if (!r.ok) logSent(`Could not write the stutter mark to ${r.file}: ${r.error}`);
+    clearTimeout(markTimer);
+    markTimer = window.setTimeout(() => { markBtn.textContent = 'Mark stutter'; markBtn.classList.remove('marked'); }, 4000);
+  });
+  markBtn.onclick = () => { void ide.markStutter(); };
   document.documentElement.style.setProperty('--term-bg', TERMINAL_THEME.background ?? '#1e1f22');
   await loadTerminalFont();
   defaults = await ide.defaults();

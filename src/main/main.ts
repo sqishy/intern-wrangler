@@ -1,11 +1,12 @@
 // Electron main process: window, hosted Claude Code sessions in pseudo-terminals, the fleet watcher,
 // desktop notifications, CPU log, and (with --dev-control) a localhost control port for automated checks.
-import { app, BrowserWindow, ipcMain, dialog, shell } from 'electron';
+import { app, BrowserWindow, globalShortcut, ipcMain, dialog, shell } from 'electron';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { fromGitBash } from '../core/links';
 import { post } from './postman';
+import { markStutter } from './stutterMark';
 import { autoNameFolder, firstPrompt, suggestName } from './autoName';
 import { FleetWatcher, defaultWatcherOptions, type Snapshot } from '../core/fleetWatcher';
 import { PtyHost, type HostedTab } from './ptyHost';
@@ -315,6 +316,11 @@ app.whenReady().then(async () => {
       return { paths, error: '' };
     } catch (e) { return { paths: [], error: (e as Error).message }; }
   });
+  // Stutter marker: Ctrl+Alt+M anywhere while the app runs (test runs leave the global key to his copy), or the header button.
+  // Test runs write to scratch/cpu-log, never into his real log.
+  const doMark = () => { const r = markStutter(flag('dev-control') ? path.join(SCRATCH, 'cpu-log') : undefined); win?.webContents.send('stutter:marked', r); return r; };
+  ipcMain.handle('stutter:mark', () => doMark());
+  if (!flag('dev-control') && !globalShortcut.register('CommandOrControl+Alt+M', doMark)) console.warn('[mark] Ctrl+Alt+M is taken by another program');
   ipcMain.handle('order:set', (_e, order: string[]) => { writeOrder(watcher.opts.fleetDir, order, watcher.opts.orderFile); return true; });
   ipcMain.handle('session:tags', (_e, sessionId: string, tags: string[]) => { const t = setTags(watcher.opts.fleetDir, sessionId, tags); watcher.rescan(); return t; });
   ipcMain.handle('session:nameSynced', (_e, sessionId: string, name: string) => { markNameSynced(watcher.opts.fleetDir, sessionId, name); return true; });
@@ -393,5 +399,6 @@ app.whenReady().then(async () => {
 
   // The app closing leaves the sessions running in the host.
   app.on('before-quit', () => { cpu?.stop(); watcher.stop(); });
+  app.on('will-quit', () => globalShortcut.unregisterAll());
   app.on('window-all-closed', () => app.quit());
 });
