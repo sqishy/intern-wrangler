@@ -55,6 +55,8 @@ function main(raw) {
   const e = { ts: Date.now(), event: p.hook_event_name ?? process.argv[2] ?? 'unknown' };
   for (const k of KEEP) if (p[k] !== undefined && k !== 'hook_event_name') e[k] = p[k];
   if (typeof p.prompt === 'string') e.prompt = p.prompt.slice(0, 300);
+  // A session started by an agent's test run of the app (its dev host sets this): his app hides it.
+  if (process.env.AGENT_IDE_TEST === '1') e.test = true;
   if (typeof p.last_assistant_message === 'string') e.last_assistant_message = p.last_assistant_message.slice(-4000);
   // Stop: the background tasks (shells, subagents) still running when the turn ended. Kept short: the app only needs to
   // know whether any are running (the session host is never restarted while they are).

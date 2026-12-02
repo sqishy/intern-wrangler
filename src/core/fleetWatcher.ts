@@ -28,6 +28,12 @@ export interface WatcherOptions {
   claudeSessionsDir?: string;
   /** The Status order file in fleetDir (test runs use their own so they never reorder his). */
   orderFile?: string;
+  /**
+   * Test sessions (an agent's test runs: AGENT_IDE_TEST in their hooks, a folder under one of `testFolders`, the postman) are left out
+   * entirely unless this is set (the dev app shows them).
+   */
+  showTestSessions?: boolean;
+  testFolders?: string[];
   /** Only sessions with activity this recent are tracked. */
   activeWithinMs: number;
   stalledAfterMs: number;
@@ -355,6 +361,7 @@ export class FleetWatcher extends EventEmitter {
       const s = t.state;
       if (s.lastActivity === 0) continue;
       if (isPostman(s.cwd)) continue; // the app's own one-shot messenger (src/main/postman.ts): only its messages are shown
+      if (this.isTest(s)) continue;
       // A known claude process that is gone means the session ended (also when it crashed and sent no SessionEnd).
       let liveness: Liveness = s.ended ? 'dead' : 'unknown';
       if (!s.ended && s.pid != null && this.opts.pidAlive) {
@@ -439,14 +446,26 @@ export class FleetWatcher extends EventEmitter {
   }
 
   /** Messages between the sessions the app lists (their transcripts' SendMessage calls and peer messages). */
+  /** An agent's test session (see WatcherOptions.showTestSessions); never true when test sessions are shown. */
+  private isTest(s: SessionState): boolean {
+    if (this.opts.showTestSessions) return false;
+    if (s.test) return true;
+    const cwd = s.cwd?.replace(/\\/g, '/').toLowerCase();
+    return !!cwd && (this.opts.testFolders ?? []).some((f) => { const d = f.replace(/\\/g, '/').toLowerCase().replace(/\/$/, ''); return cwd === d || cwd.startsWith(d + '/'); });
+  }
+
   private feed(sessions: SessionView[]): FeedItem[] {
     const logs = new Map<string, MsgLog>();
-    for (const t of this.sessions.values()) if (t.state.msgs.sent.length || t.state.msgs.received.length) logs.set(t.state.sessionId, t.state.msgs);
+    const hidden = new Set<string>(); // test sessions' addresses: their messages are hidden too
+    for (const t of this.sessions.values()) {
+      if (this.isTest(t.state)) { for (const [a, sid] of this.addressBook ?? []) if (sid === t.state.sessionId) hidden.add(a); continue; }
+      if (t.state.msgs.sent.length || t.state.msgs.received.length) logs.set(t.state.sessionId, t.state.msgs);
+    }
     const fs_ = sessions.map((v) => ({ sessionId: v.sessionId, address: v.address, title: v.title ?? v.project, ended: v.status === 'ended' }));
     for (const t of this.sessions.values()) {
       if (isPostman(t.state.cwd)) fs_.push({ sessionId: t.state.sessionId, address: 'you, via the app', title: 'you, via the app', ended: true });
     }
-    return buildFeed(logs, fs_, 200, this.addressBook ?? new Map());
+    return buildFeed(logs, fs_, 200, this.addressBook ?? new Map()).filter((m) => !hidden.has(m.from.name) && !hidden.has(m.to.name));
   }
 
   private publish(now: number, force: boolean): void {

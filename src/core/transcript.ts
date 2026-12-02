@@ -10,6 +10,8 @@ import { applyMessageLine, newMsgLog, type MsgLog } from './messages';
 export interface SessionState {
   /** SendMessage calls and peer messages received (src/core/messages.ts). */
   msgs: MsgLog;
+  /** Started by an agent's test run (its hooks said so). */
+  test: boolean;
   sessionId: string;
   cwd: string | null;
   title: string | null; // custom-title > agent-name > ai-title
@@ -53,7 +55,7 @@ export function newSession(sessionId: string): SessionState {
   return {
     sessionId, cwd: null, title: null, aiTitle: null, customTitle: null, agentName: null,
     lastActivity: 0, lastLineAt: 0, phase: 'idle', phaseSince: 0, currentTool: null, currentToolInput: null, lastAssistantText: null,
-    lastPrompt: null, endedInQuestion: false, interrupted: false, permission: null, ended: false, endedAt: 0, model: null, contextTokens: null, contextAt: 0, backgroundTasks: 0, backgroundOther: 0, msgs: newMsgLog(), pid: null, pidStarted: null, pidAt: 0, steps: [],
+    lastPrompt: null, endedInQuestion: false, interrupted: false, permission: null, ended: false, endedAt: 0, model: null, contextTokens: null, contextAt: 0, backgroundTasks: 0, backgroundOther: 0, msgs: newMsgLog(), test: false, pid: null, pidStarted: null, pidAt: 0, steps: [],
   };
 }
 
@@ -221,6 +223,7 @@ export interface HookEvent {
   reason?: string;
   last_assistant_message?: string; // Stop
   background_tasks?: unknown[]; // Stop
+  test?: boolean; // started by an agent's test run of the app (AGENT_IDE_TEST=1)
   claude_pid?: number; // the claude process (hook walks up to it); with its start time, to tell pid reuse apart
   claude_started?: number;
 }
@@ -230,6 +233,7 @@ const NEEDS_USER = new Set(['permission_prompt', 'elicitation_dialog', 'agent_ne
 export function applyHookEvent(s: SessionState, e: HookEvent): void {
   s.lastActivity = Math.max(s.lastActivity, e.ts);
   if (e.cwd && !s.cwd) s.cwd = e.cwd;
+  if (e.test === true) s.test = true;
   // The process is known from any event, in any order: keep the newest.
   if (typeof e.claude_pid === 'number' && e.ts >= s.pidAt) { s.pid = e.claude_pid; s.pidStarted = e.claude_started ?? null; s.pidAt = e.ts; }
   // Events and transcript lines are read from two files, so they can arrive out of order (always at start-up).

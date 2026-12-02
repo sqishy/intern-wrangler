@@ -123,3 +123,28 @@ describe('session names', () => {
     expect(listNames(fleet)).toEqual([]);
   });
 });
+
+describe('test sessions', () => {
+  it('are left out unless shown, by folder or by the hook marker', async () => {
+    const projects = path.join(root, 'projects');
+    const proj = path.join(projects, 'C--x');
+    fs.mkdirSync(proj, { recursive: true });
+    const line = (cwd: string, t: string) => JSON.stringify({ parentUuid: null, isSidechain: false, type: 'user', message: { role: 'user', content: t }, timestamp: now(), cwd });
+    fs.writeFileSync(path.join(proj, 'REAL.jsonl'), line('C:/work/real', 'go') + '\n');
+    fs.writeFileSync(path.join(proj, 'SCR.jsonl'), line('C:/repo/scratch/envtest', 'go') + '\n');
+    fs.writeFileSync(path.join(proj, 'MARK.jsonl'), line('C:/work/other', 'go') + '\n');
+    const fleet = path.join(root, 'fleet');
+    fs.mkdirSync(fleet, { recursive: true });
+    fs.writeFileSync(path.join(fleet, 'events.jsonl'), JSON.stringify({ ts: Date.now(), event: 'SessionStart', session_id: 'MARK', test: true }) + '\n');
+    const opts = { projectsDir: projects, eventsFile: path.join(fleet, 'events.jsonl'), statusDir: path.join(fleet, 'status'), fleetDir: fleet, activeWithinMs: 24 * 3600_000, stalledAfterMs: 600_000, rescanMs: 500, debounceMs: 20, testFolders: ['C:/Repo/scratch/'] };
+    w = new FleetWatcher(opts);
+    const first = nextSnapshot(w, (s) => s.sessions.length > 0);
+    w.start();
+    expect((await first).sessions.map((s) => s.sessionId)).toEqual(['REAL']);
+    w.stop();
+    w = new FleetWatcher({ ...opts, showTestSessions: true });
+    const all = nextSnapshot(w, (s) => s.sessions.length === 3);
+    w.start();
+    expect((await all).sessions.map((s) => s.sessionId).sort()).toEqual(['MARK', 'REAL', 'SCR']);
+  });
+});

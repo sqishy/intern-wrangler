@@ -206,6 +206,8 @@ if (flag('dev-control')) {
   // ...and their own session host, so a test never shows up in (or stops) the host his copy uses.
   process.env.AGENT_IDE_HOST_PIPE ||= '\\\\.\\pipe\\agent-ide-host-dev';
   process.env.AGENT_IDE_HOST_HOME ||= path.join(SCRATCH, 'host-dev');
+  // Its sessions (and postman runs) carry this into their hooks, so his app hides them.
+  process.env.AGENT_IDE_TEST = '1';
 }
 
 app.whenReady().then(async () => {
@@ -238,7 +240,8 @@ app.whenReady().then(async () => {
 
   // Running or not: the claude process of each session (pid from the hooks), checked cheaply; start times now and then.
   const pids = new PidChecker(120_000, () => watcher.rescan());
-  const watcher = new FleetWatcher({ ...defaultWatcherOptions(), orderFile: flag('dev-control') ? 'order-dev.json' : 'order.json', stalledAfterMs: Number(flagValue('stalled-min') ?? 10) * 60_000, pidAlive: pids.alive, claudeProcesses: pids.claudeProcesses });
+  const watcher = new FleetWatcher({ ...defaultWatcherOptions(), orderFile: flag('dev-control') ? 'order-dev.json' : 'order.json',
+    showTestSessions: !!flag('dev-control'), testFolders: [path.join(ROOT, 'scratch')], stalledAfterMs: Number(flagValue('stalled-min') ?? 10) * 60_000, pidAlive: pids.alive, claudeProcesses: pids.claudeProcesses });
   watcher.on('snapshot', (snap: Snapshot, initial: boolean) => {
     lastSnapshot = snap;
     updateRoster(snap, new Set(ptys.list().filter((t) => t.alive).map((t) => t.sessionId)));

@@ -486,3 +486,13 @@ and the most recently active of them are kept). Checked on his machine (read-onl
 - Header: the path, ← →, "Open in default program", "Show in Explorer" (`shell.showItemInFolder`).
 - Dev hooks: `__dev.openMd(path)`, `__dev.mdHtml()`, `__dev.clickLink(tab, row, text, ctrl)` (plain click on a terminal .md link
   opened the viewer, checked).
+
+## Test sessions are hidden from his app (2026-12-02)
+
+- An agent's test sessions never show in his app (Status, tabs, Waiting, Queue, Messages, `who`, Show ended). Marked at the source:
+  a `--dev-control` run sets `AGENT_IDE_TEST=1` in its own env, so its hosted sessions and postman/auto-name runs inherit it, and
+  `hooks/fleet-hook.mjs` records it as `test: true` on every event. Also any session whose folder is under `<repo>/scratch` counts
+  (that hides today's leftovers too), and the postman folder as before. The watcher drops them (`showTestSessions` is only on in the
+  dev app), and the Messages feed drops messages from or to their addresses. Checked read-only against his real transcripts: only his
+  8 real sessions remain, no envtest/alpha/gamma.
+- Always end test sessions after a test: stopping the dev host (`scratch/host-dev/running.json` pid, `taskkill /T`) ends them all.
