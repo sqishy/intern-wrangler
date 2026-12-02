@@ -7,6 +7,8 @@
 - [ ] Image paste into the question pane (Ctrl+V, drag-drop, thumbnails; Claude Code's own paste if reliable, else saved PNG paths)
 - [ ] Dropping a session into a tag section also adds that tag (his answer; keeps other tags; Untagged = no change)
 - [ ] Ctrl+Alt+M + "Mark stutter": append "<HH:mm:ss>,_MARK_,0,0,0" to E:\cpu-log\cpu-YYYY-MM-DD.csv, flash "Marked h:mm:ss pm"
+- [ ] Messages tab: an "Ignore" button on flagged messages (already resolved). It clears the flag and drops it from the "N flagged"
+      badge; the row stays in the feed, marked "ignored", with Undo. Stored per msg_id in ~/.claude/fleet/ (survives restarts)
 - [ ] Work tab: per-session columns (grouped by tag) of each session's unfinished task list from its transcript, current item on top,
       teammates nested; NOT in the Status column. Agent rule: keep a task list for multi-step jobs
 
