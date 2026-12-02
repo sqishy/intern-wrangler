@@ -81,10 +81,18 @@ function contextTip(c: ContextUse | null | undefined): string {
 }
 
 // ---------- terminals ----------
-function createTerminal(tab: HostedTab): Tab {
+/** The size a new terminal should start at: that of the terminal on screen, so the pty and xterm agree from the first byte
+ * even when the new tab is opened in the background. */
+function termSize(): { cols: number; rows: number } {
+  const vis = [...tabs.values()].find((t) => !t.pane.hidden);
+  return vis ? { cols: vis.term.cols, rows: vis.term.rows } : { cols: 120, rows: 36 };
+}
+
+function createTerminal(tab: HostedTab, size: { cols: number; rows: number }): Tab {
   const pane = h('div', { class: 'term-pane' }) as HTMLDivElement;
   $('term-host').append(pane);
   const term = new Terminal({
+    cols: size.cols, rows: size.rows,
     fontFamily: "'JetBrains Mono', 'Cascadia Mono', Consolas, monospace",
     fontSize: 14, lineHeight: 1.0, cursorBlink: false, scrollback: 5000, allowProposedApi: true,
     theme: { background: '#101113', foreground: '#e6e8eb', cursor: '#e6e8eb', selectionBackground: '#2b3b55' },
@@ -140,8 +148,9 @@ ide.onExit((id, code) => {
 });
 
 async function newTab(cwd: string | null, extraArgs: string[] = []): Promise<HostedTab> {
-  const tab = await ide.spawn({ cwd: cwd || defaults.cwd, cols: 120, rows: 36, extraArgs });
-  const t = createTerminal(tab);
+  const size = termSize();
+  const tab = await ide.spawn({ cwd: cwd || defaults.cwd, ...size, extraArgs });
+  const t = createTerminal(tab, size);
   select({ kind: 'tab', id: t.id });
   return tab;
 }
@@ -461,8 +470,9 @@ function screenChanged(id: string): void {
 
 // ---------- launching and resuming ----------
 async function resumeTab(sessionId: string, cwd: string | null): Promise<HostedTab> {
-  const tab = await ide.spawn({ cwd: cwd ?? defaults.cwd, resume: sessionId, cols: 120, rows: 36 });
-  const t = createTerminal(tab);
+  const size = termSize();
+  const tab = await ide.spawn({ cwd: cwd ?? defaults.cwd, resume: sessionId, ...size });
+  const t = createTerminal(tab, size);
   select({ kind: 'tab', id: t.id });
   return tab;
 }

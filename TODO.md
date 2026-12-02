@@ -8,10 +8,10 @@
 - [ ] Context window table (`src/core/usage.ts`) knows only Opus 5.5 and `[1m]` ids; add others (e.g. Fable 5.2) when a status line shows them
 - [ ] Many tabs: dispose the WebGL addon on hidden tabs (Chromium caps live WebGL contexts at ~16 per page)
 - [ ] Subagent transcripts (`<session>/subagents/*.jsonl`) are ignored; decide whether the Status column shows them
-- [ ] Hosted tabs do not survive an app restart or a renderer reload (the ptys die with the app; a reload orphans them until quit).
-      Offer "resume the tabs you had open" on start (the session ids are known)
-- [ ] Closed-ticket memory lives in the renderer's localStorage; move it to `~/.claude/fleet/tickets/` with step 3 so agents and the app share it
+- [ ] A renderer reload orphans the hosted ptys until quit (not a user action today; matters if a reload button is added)
 - [ ] Permission tickets in sessions outside the app can only be answered in their own terminal (the PermissionRequest hook could change that later)
-- [ ] Step 3: MCP tools ask / close + global CLAUDE.md rules (needs his OK)
-- [ ] Step 4: Queue tab (locks, waits, blocked chains)
+- [ ] Fleet tools for sessions outside the app: install the MCP server and docs/agent-rules.md globally (needs his OK; he sees the rules first)
+- [ ] A finished session that still holds a lock shows its line as Blocked ("has stopped"); check with him that this is what he wants
+- [ ] `wait_for` names are matched to sessions by id, id prefix, agent name or title; agents may not know those names. A `who` tool listing
+      the fleet's sessions would help
 - [ ] Step 5: relay for non-hosted sessions

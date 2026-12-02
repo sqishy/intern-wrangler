@@ -144,3 +144,38 @@ No stutter test with audio has been possible from here; the user should run musi
   in localStorage and restored when the window grows back.
 - Hidden test windows: `capturePage` can return the previous frame; wait a moment after a change before taking a picture.
 - Driving the pane from `/eval`: `el.click()` returns undefined, so `click() ?? 'x'` always gives 'x' (that misled one test).
+
+## Steps 3 and 4: fleet tools and the Queue tab (checked live 2026-12-02 with two hosted sessions)
+
+Only hosted tabs get the tools, per process (nothing global): each tab starts claude with
+`--mcp-config <userData>/mcp/<session id>.json` (server `fleet`: `node out/fleet/mcp.js --session <id>`; the server must know which
+session it serves, and the session id is fixed by `--session-id` / `--resume`) and `--append-system-prompt-file docs/agent-rules.md`.
+The hosted `--settings` file allows `mcp__fleet` so the tools never prompt.
+
+**Fleet files** (`~/.claude/fleet/`, plain JSON, one file per item, written via temp file + rename):
+- `tickets/<id>.json`: `{id, session_id, kind: decision|review|unlabelled, title, question, options[], created, status: open|closed,
+  closed_by: agent|user, closed_at, derived_key?}`. `ask` makes one; `close` (agent) or the pane's Close (user) closes it. When the user
+  closes a ticket the app derived from a transcript, the app writes a closed `d-<key>.json` with `derived_key`, so the Close sticks for
+  every reader. An open `ask` ticket hides the derived one for that session. Closed tickets are deleted after 7 days (on app start).
+- `locks/<resource>.json`: `{resource, holder, since, doing, queue: [{session_id, since, wants}]}`. Changed only under the mutex
+  `locks/.<resource>.mutex` (exclusive create; older than 10 s = left by a crash). Unlock hands the resource to the next in line at once.
+  Checked: six processes racing for one lock end with one holder and five in line, no duplicates.
+- `waits/<session id>.json`: `{session_id, since, on: {type: agent, id, why} | {type: resource, id, wants} | {type: job, what}}`.
+  `lock` sets a resource wait when queued; the hand-over clears it; `wait_for` / `done_waiting` set and clear agent waits.
+
+**`fleet await <resource> --session <id>`** (`node out/fleet/cli.js`) polls the lock file once a second and exits 0 when the session holds
+it (2 if it is not in line, 3 after `--timeout-min`, default 120). The `lock` tool's answer gives the agent the exact command. Live: B was
+queued behind A, ran it as a background command and ended its turn; when A unlocked, B was woken by the command's exit ("Background
+command ... completed"), said "got it" and unlocked.
+
+**Status:** between turns, a session with an open `ask` ticket is Waiting on you; one with a wait file is Waiting on something else.
+`src/core/queue.ts` follows each wait to its root (an agent wait by session id, id prefix, agent name or title; a resource wait to its
+holder). Blocked when the root waits on the user, has stalled, has stopped (finished / ended while others wait on it), or the line loops.
+A working session is never blocked by its own wait. A resource is stuck when someone waits and its holder will not move by itself; its card
+offers "Free it for the next in line" (`unlock --force`).
+
+**Resume on start:** the main process keeps `<userData>/open-tabs.json` (the live hosted tabs; not cleared when the app quits) and the
+renderer offers "N tabs were open when the app last closed: Resume all". Checked: both test sessions came back with their ids and fleet tools.
+
+Gotcha found: a tab opened while another is selected had its xterm at the default 80x24 while the pty was 120x36 (it never got fitted
+while hidden), so its screen was garbled until shown. New tabs now start at the size of the terminal on screen.
