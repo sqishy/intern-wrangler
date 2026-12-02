@@ -389,3 +389,20 @@ and the most recently active of them are kept). Checked on his machine (read-onl
   address (renaming them would break whoever knows it).
 - Gotcha for tests: Git Bash converts an argument starting with `/` into a Windows path when passing it to a native program
   (`/rename x` became `C:/Program Files/Git/rename x`). `export MSYS_NO_PATHCONV=1` first.
+
+## Messages tab (M3, checked live 2026-12-02 on his sessions, read-only)
+
+- Built from transcripts (`src/core/messages.ts`): the sender's `SendMessage` tool_use (`input.to`, `input.message`) and its
+  tool_result (JSON `{success, msg_id, message}` or an error such as "No agent named 'envtest-6e' is reachable"); the receiver's
+  user line with `origin: {kind: "peer", msg_id, name: <sender address>, body}`, written when the message is taken into a turn (while it
+  waits in the inbox there is only a `queue-operation` line, which is skipped). Joined by `msg_id`: Not delivered / Sending / Unread
+  (delivered, not yet in a turn) / Read. Results with `"routing"` are in-process teammate messages (lead and its builders): left out.
+  Only the last 100 per session, and only what the transcript tail the watcher reads holds.
+- Flags: not delivered; the receiver has ended while unread; "may be meant for X" when the opening greets another session ("X: ...",
+  "@X", "To X") or a cue ("meant for", "intended for", "addressed to", "for the ...") names one by address, title of two words or more,
+  or fleet id prefix (the sender and the recipient themselves do not count; a plain mention does not flag). Live: the one real misroute
+  of the day (Solcruz builder's "meant for the rails/castle session (fleet 9acf417b ...)" sent to the lead's session) is flagged, and
+  nothing else apart from the failed test send.
+- Old addresses: a renamed session's earlier address is learned from delivered messages (receiver's `origin.name` = sender's address at
+  the time; the sender's `to` = the receiver's address) and from `~/.claude/fleet/addresses.json`, which the watcher keeps from Claude
+  Code's registry (every address seen per session). Without it a message to a pre-rename name looked unaddressed and was misflagged.

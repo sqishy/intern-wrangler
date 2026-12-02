@@ -61,7 +61,7 @@ const KIND_LABEL: Record<string, string> = { decision: 'Decision', permission: '
 // ---------- state ----------
 interface Tab { id: string; sessionId: string; cwd: string; started: number; alive: boolean; term: Terminal; fit: FitAddon; pane: HTMLDivElement; renderer: 'webgl' | 'dom'; gl: WebglAddon | null; glFailed: boolean }
 const tabs = new Map<string, Tab>();
-let snap: Snapshot = { at: Date.now(), sessions: [], tickets: [], limits: [], chains: [], resources: [], names: [] };
+let snap: Snapshot = { at: Date.now(), sessions: [], tickets: [], limits: [], chains: [], resources: [], names: [], messages: [] };
 let selected: { kind: 'tab'; id: string } | { kind: 'external'; sessionId: string } | null = null;
 let openTicket: string | null = null; // sessionId of the ticket shown in the question pane
 let defaults = { cwd: '', renderer: 'webgl' };
@@ -861,7 +861,7 @@ function setupSplitter(): void {
 }
 
 // ---------- Queue tab ----------
-let view: 'work' | 'queue' = 'work';
+let view: 'work' | 'queue' | 'msgs' = 'work';
 
 function waitText(w: NonNullable<SessionView['waitsOn']>): string {
   if (w.type === 'resource') {
@@ -894,16 +894,77 @@ function chip(name: string, color: string, label: string): HTMLElement {
   return h('span', { class: 'chip' }, dot(color), h('span', { class: 'n' }, name), l);
 }
 
+// ---------- Messages tab ----------
+// Messages between sessions, from their transcripts (src/core/messages.ts): who to whom, when, the first line, whether it arrived
+// and was read, and flags for likely misroutes.
+const MSG_STATUS: Record<string, { label: string; color: string; tip: string }> = {
+  failed: { label: 'Not delivered', color: '#ef6b5f', tip: 'SendMessage returned an error' },
+  sending: { label: 'Sending', color: '#a3a8b0', tip: 'No result yet' },
+  delivered: { label: 'Unread', color: '#f5a04a', tip: "In the receiver's inbox; it has not taken it into a turn yet" },
+  read: { label: 'Read', color: '#4ec98a', tip: 'The receiver took it into a turn' },
+};
+const msgOpen = new Set<string>();
+let msgsOnlyFlagged = localStorage.getItem('msgsOnlyFlagged') === '1';
+let msgsSig = '';
+
+function renderMessages(now: number): void {
+  const flagged = snap.messages.filter((m) => m.flags.length);
+  const badge = $('msgs-badge');
+  badge.hidden = flagged.length === 0;
+  badge.textContent = `${flagged.length} flagged`;
+  const box = $('msgs-view');
+  box.hidden = view !== 'msgs';
+  if (view !== 'msgs') return;
+  const list = msgsOnlyFlagged ? flagged : snap.messages;
+  const sig = JSON.stringify([list.map((m) => [m.key, m.status, m.flags, msgOpen.has(m.key)]), msgsOnlyFlagged, Math.floor(now / 30_000)]);
+  if (sig === msgsSig) return;
+  msgsSig = sig;
+  const only = h('input', { type: 'checkbox', id: 'msgs-only' }) as HTMLInputElement;
+  only.checked = msgsOnlyFlagged;
+  only.onchange = () => { msgsOnlyFlagged = only.checked; localStorage.setItem('msgsOnlyFlagged', only.checked ? '1' : '0'); render(); };
+  const nameEl = (p: { sessionId: string | null; name: string }) => {
+    const s = p.sessionId ? snap.sessions.find((x) => x.sessionId === p.sessionId) : undefined;
+    const b = h('button', { type: 'button', class: 'm-who', title: s ? `${displayName(s)} (${s.project})` : 'Not a session the app lists' }, p.name);
+    if (p.sessionId) b.onclick = (e) => { e.stopPropagation(); goToSession(p.sessionId!); };
+    else b.setAttribute('disabled', '');
+    return b;
+  };
+  const rowsEl = list.map((m) => {
+    const st = MSG_STATUS[m.status];
+    const chipEl = h('span', { class: 'm-status', title: st.tip }, st.label);
+    chipEl.style.color = st.color; chipEl.style.borderColor = st.color;
+    const first = m.body.split('\n').find((l) => l.trim()) ?? '';
+    const open = msgOpen.has(m.key);
+    const row = h('div', { class: 'm-row' + (m.flags.length ? ' flagged' : ''), role: 'button', tabindex: '0', 'aria-expanded': String(open) },
+      h('div', { class: 'm-top' },
+        h('span', { class: 'm-time', title: new Date(m.at).toLocaleString() }, ago(m.at, now)),
+        nameEl(m.from), h('span', { class: 'm-arrow' }, '→'), nameEl(m.to), chipEl,
+        h('span', { class: 'm-first' }, first)),
+      m.flags.length ? h('div', { class: 'm-flags' }, ...m.flags.map((f) => h('span', { class: 'm-flag' }, f))) : null,
+      open ? h('div', { class: 'm-body' }, ...linkifyText(m.body, ide, null, logSent)) : null);
+    const toggle = () => { if (open) msgOpen.delete(m.key); else msgOpen.add(m.key); msgsSig = ''; render(); };
+    row.onclick = (e) => { if (!(e.target as HTMLElement).closest('a, button')) toggle(); };
+    row.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } };
+    return row;
+  });
+  box.replaceChildren(
+    h('div', {}, h('h2', {}, 'Messages between sessions'),
+      h('p', { class: 'lead' }, 'From the sessions\' transcripts: SendMessage calls and the messages they received. Click one for the whole text.')),
+    h('label', { class: 'm-only', for: 'msgs-only' }, only, ` Only flagged (${flagged.length})`),
+    list.length ? h('div', { class: 'm-list' }, ...rowsEl) : h('p', { class: 'empty' }, msgsOnlyFlagged ? 'Nothing looks misrouted.' : 'No messages yet.'));
+}
+
 function renderQueue(now: number): void {
   const blockedN = snap.chains.filter((c) => c.verdict !== 'moving').length;
   const badge = $('queue-badge');
   badge.hidden = blockedN === 0;
   badge.textContent = `${blockedN} blocked`;
-  $('view-work').classList.toggle('on', view === 'work');
-  $('view-queue').classList.toggle('on', view === 'queue');
-  $('view-work').setAttribute('aria-selected', String(view === 'work'));
-  $('view-queue').setAttribute('aria-selected', String(view === 'queue'));
+  for (const v of ['work', 'queue', 'msgs'] as const) {
+    $(`view-${v}`).classList.toggle('on', view === v);
+    $(`view-${v}`).setAttribute('aria-selected', String(view === v));
+  }
   $('work-view').hidden = view !== 'work';
+  renderMessages(now);
   const q = $('queue-view');
   q.hidden = view !== 'queue';
   if (view !== 'queue') return;
@@ -1034,6 +1095,7 @@ async function main(): Promise<void> {
   setupSplitter();
   $('view-work').onclick = () => { view = 'work'; render(); };
   $('view-queue').onclick = () => { view = 'queue'; render(); };
+  $('view-msgs').onclick = () => { view = 'msgs'; render(); };
 
   ide.onSnapshot((s) => { snap = s; render(); if (!recent.hidden) renderRecent(); autoNameSessions(); syncNames(); });
   setInterval(syncNames, 3000); // an idle moment can come without a new snapshot (he clears his draft)

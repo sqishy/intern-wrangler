@@ -5,7 +5,11 @@ export type Phase = 'working' | 'idle';
 export type Status = 'working' | 'you' | 'finished' | 'stalled' | 'ended';
 export type TicketKind = 'decision' | 'permission' | 'review';
 
+import { applyMessageLine, newMsgLog, type MsgLog } from './messages';
+
 export interface SessionState {
+  /** SendMessage calls and peer messages received (src/core/messages.ts). */
+  msgs: MsgLog;
   sessionId: string;
   cwd: string | null;
   title: string | null; // custom-title > agent-name > ai-title
@@ -49,7 +53,7 @@ export function newSession(sessionId: string): SessionState {
   return {
     sessionId, cwd: null, title: null, aiTitle: null, customTitle: null, agentName: null,
     lastActivity: 0, lastLineAt: 0, phase: 'idle', phaseSince: 0, currentTool: null, currentToolInput: null, lastAssistantText: null,
-    lastPrompt: null, endedInQuestion: false, interrupted: false, permission: null, ended: false, endedAt: 0, model: null, contextTokens: null, contextAt: 0, backgroundTasks: 0, backgroundOther: 0, pid: null, pidStarted: null, pidAt: 0, steps: [],
+    lastPrompt: null, endedInQuestion: false, interrupted: false, permission: null, ended: false, endedAt: 0, model: null, contextTokens: null, contextAt: 0, backgroundTasks: 0, backgroundOther: 0, msgs: newMsgLog(), pid: null, pidStarted: null, pidAt: 0, steps: [],
   };
 }
 
@@ -111,6 +115,7 @@ export function applyLine(s: SessionState, o: Record<string, unknown>, now: numb
   if (stamped) s.lastLineAt = Math.max(s.lastLineAt, stamped);
   if (s.ended && (type === 'user' || type === 'assistant') && at > s.endedAt) s.ended = false; // resumed
   if (typeof o.cwd === 'string' && o.cwd) s.cwd = o.cwd;
+  if (type === 'user' || type === 'assistant') applyMessageLine(s.msgs, o, at);
 
   switch (type) {
     case 'ai-title': s.aiTitle = (o.aiTitle as string) ?? s.aiTitle; refreshTitle(s); return;

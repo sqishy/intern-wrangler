@@ -9,10 +9,11 @@ import {
   applyHookEvent, applyRawLine, deriveStatus, newSession, sameEvent, ticketFor,
   type HookEvent, type Liveness, type SessionState, type Status, type Ticket,
 } from './transcript';
-import { clearName, listLocks, listNames, listTickets, listWaits, type LockFile, type NameFile, type TicketFile, type WaitFile } from '../fleet/store';
+import { clearName, writeJson, listLocks, listNames, listTickets, listWaits, type LockFile, type NameFile, type TicketFile, type WaitFile } from '../fleet/store';
 import { accountForUnknown } from './liveness';
 import { countWorkingSubagents } from './subagents';
 import { readClaudeSessions } from './claudeSessions';
+import { buildFeed, type FeedItem, type MsgLog } from './messages';
 import { buildQueue, type Chain, type QSession, type ResourceView } from './queue';
 import { accountLimits, levelFor, parseStatusSnapshot, pickContext, type ContextUse, type Level, type LimitView, type StatusSnapshot } from './usage';
 
@@ -90,7 +91,7 @@ export interface SessionView {
 
 /** names: the names he set in the app (also for tabs with no transcript yet); pending = not yet applied to Claude Code. */
 export interface NameView { sessionId: string; name: string; pending: boolean }
-export interface Snapshot { at: number; sessions: SessionView[]; tickets: Ticket[]; limits: LimitView[]; chains: Chain[]; resources: ResourceView[]; names: NameView[] }
+export interface Snapshot { at: number; sessions: SessionView[]; tickets: Ticket[]; limits: LimitView[]; chains: Chain[]; resources: ResourceView[]; names: NameView[]; messages: FeedItem[] }
 
 interface Tracked { state: SessionState; tailer: LineTailer; slug: string }
 
@@ -327,6 +328,7 @@ export class FleetWatcher extends EventEmitter {
     const closedDerived = new Set(this.tickets.filter((t) => t.derived_key && t.status === 'closed').map((t) => t.derived_key!));
     const waitOf = new Map(this.waits.map((w) => [w.session_id, w]));
     const registry = this.opts.claudeSessionsDir ? readClaudeSessions(this.opts.claudeSessionsDir) : new Map();
+    this.rememberAddresses(registry);
     // His names win over Claude Code's title, unless the session was renamed in Claude Code itself afterwards (its custom title
     // changed to something else than his name): then Claude Code's newer title wins and his entry is dropped.
     const nameOf = new Map<string, NameFile>();
@@ -400,7 +402,33 @@ export class FleetWatcher extends EventEmitter {
     const q = buildQueue(qs, this.waits, this.locks);
     for (const v of sessions) if (q.blocked.has(v.sessionId) && v.status !== 'ended') v.status = 'blocked';
     return { at: now, sessions, tickets, limits: accountLimits(this.statusSnaps.values(), now), chains: q.chains, resources: q.resources,
-      names: this.names.map((n) => ({ sessionId: n.session_id, name: n.name, pending: n.claude === 'pending' })) };
+      names: this.names.map((n) => ({ sessionId: n.session_id, name: n.name, pending: n.claude === 'pending' })),
+      messages: this.feed(sessions) };
+  }
+
+  /**
+   * Every address seen for a session (a rename gives it a new one), kept in ~/.claude/fleet/addresses.json so the Messages tab can
+   * still tell where a message to an old name went after the app restarts.
+   */
+  private addressBook: Map<string, string> | null = null;
+  private rememberAddresses(registry: Map<string, { name: string }>): void {
+    const file = path.join(this.opts.fleetDir, 'addresses.json');
+    if (!this.addressBook) {
+      this.addressBook = new Map();
+      try { for (const [a, sid] of Object.entries(JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, string>)) this.addressBook.set(a, sid); } catch { /* none yet */ }
+    }
+    let changed = false;
+    for (const [sid, r] of registry) if (this.addressBook.get(r.name) !== sid) { this.addressBook.set(r.name, sid); changed = true; }
+    if (!changed) return;
+    while (this.addressBook.size > 2000) this.addressBook.delete(this.addressBook.keys().next().value!);
+    try { fs.mkdirSync(this.opts.fleetDir, { recursive: true }); writeJson(file, Object.fromEntries(this.addressBook)); } catch { /* next time */ }
+  }
+
+  /** Messages between the sessions the app lists (their transcripts' SendMessage calls and peer messages). */
+  private feed(sessions: SessionView[]): FeedItem[] {
+    const logs = new Map<string, MsgLog>();
+    for (const t of this.sessions.values()) if (t.state.msgs.sent.length || t.state.msgs.received.length) logs.set(t.state.sessionId, t.state.msgs);
+    return buildFeed(logs, sessions.map((v) => ({ sessionId: v.sessionId, address: v.address, title: v.title ?? v.project, ended: v.status === 'ended' })), 200, this.addressBook ?? new Map());
   }
 
   private publish(now: number, force: boolean): void {
@@ -408,7 +436,7 @@ export class FleetWatcher extends EventEmitter {
     // Skip identical snapshots (ignoring time) so the renderer only redraws on change; a forced publish
     // still goes out so "since" labels and the stalled clock move.
     const key = JSON.stringify(snap.sessions.map((s) => [s.sessionId, s.status, s.subagents, s.address, s.liveness, s.lastActivity, s.title, s.currentTool, s.context?.tokens, s.context?.pct])) +
-      JSON.stringify(snap.tickets.map((t) => [t.key, t.kind, t.since])) + JSON.stringify(snap.limits) + JSON.stringify(snap.names) +
+      JSON.stringify(snap.tickets.map((t) => [t.key, t.kind, t.since])) + JSON.stringify(snap.limits) + JSON.stringify(snap.names) + JSON.stringify(snap.messages.map((m) => [m.key, m.status, m.flags.length])) +
       JSON.stringify(snap.chains.map((c) => [c.from, c.verdict, c.steps.length])) + JSON.stringify(snap.resources.map((r) => [r.key, r.holderId, r.queue.length, r.stuck]));
     if (!force && key === this.lastSnapshotKey) return;
     const prev = this.lastSnapshotKey;

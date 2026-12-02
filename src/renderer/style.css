@@ -152,6 +152,21 @@ button, input { font-family: inherit; }
 .q-sum span { font-size: 14px; color: #c9ccd1; }
 .queue h2 { margin: 0; font-size: 18px; font-weight: 700; }
 .queue .lead { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+.m-only { font-size: 13px; color: var(--muted); }
+.m-list { display: flex; flex-direction: column; gap: 6px; }
+.m-row { padding: 10px 14px; border-radius: 8px; background: var(--bar); border: 1px solid var(--line); cursor: pointer; display: flex; flex-direction: column; gap: 6px; }
+.m-row.flagged { border-color: #e06c9f; }
+.m-top { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 13px; }
+.m-time { color: var(--muted); min-width: 34px; }
+.m-who { flex: 0 0 auto; white-space: nowrap; font-family: var(--mono); font-weight: 600; font-size: 13px; color: var(--text); background: none; border: 0; padding: 0; cursor: pointer; }
+.m-who:hover:not([disabled]) { color: var(--blue); text-decoration: underline; }
+.m-who[disabled] { cursor: default; color: var(--soft); }
+.m-arrow { color: var(--muted); }
+.m-status { font-size: 11px; font-weight: 600; border: 1px solid; border-radius: 999px; padding: 0 7px; white-space: nowrap; }
+.m-first { color: #c9ccd1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto; }
+.m-flags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.m-flag { font-size: 12px; color: #e06c9f; }
+.m-body { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; color: #e6e8eb; background: var(--panel); border-radius: 6px; padding: 10px 12px; cursor: text; }
 .chain { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 8px; padding: 12px 14px; border-radius: 10px; background: var(--bar); border: 1px solid var(--line); }
 .chain .edge { font-size: 13px; color: var(--muted); }
 .chip { display: flex; align-items: center; gap: 7px; padding: 5px 10px; border-radius: 999px; background: var(--chip); }
