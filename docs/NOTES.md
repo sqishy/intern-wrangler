@@ -448,8 +448,8 @@ and the most recently active of them are kept). Checked on his machine (read-onl
   longest-wait-first order (a queue).
 - Drag a row (HTML5 drag and drop; a blue line above or below the target shows where it lands) or Alt+Up / Alt+Down on a focused row
   (swaps with the neighbour shown; stops at the edge of its tag section; focus stays on it). While dragging, the list is not redrawn.
-- Tag groups use the same order. Dragging a row into another tag's section only moves it in the order; it does not change its tags
-  (a re-tag on drop would be easy to add: on drop in a section, add that tag; not done, a session can carry several tags).
+- Tag groups use the same order. Dropping a row into another tag's section also adds that tag (his rule, 2026-12-02); its other tags
+  stay, and dropping into "Untagged" changes no tags. Rows carry `data-section` (the section they are drawn in). Checked live.
 - Test runs (`--dev-control`) use `order-dev.json`, so a test never reorders his list. Test sessions are tagged "test".
 
 ## Agents name themselves (checked live 2026-12-02)

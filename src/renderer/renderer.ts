@@ -433,6 +433,14 @@ function makeDraggable(el: HTMLElement, sid: string): void {
     dragSid = null;
     clearDropMarks();
     moveInOrder(moved, sid, after);
+    // Dropped into another tag's section: it also gets that tag (his rule, 2026-12-02); its other tags stay. "Untagged" changes nothing.
+    const section = el.dataset.section;
+    if (section && section !== UNTAGGED) {
+      const tagsNow = snap.sessions.find((x) => x.sessionId === moved)?.tags ?? [];
+      if (!tagsNow.some((t) => tagKey(t) === tagKey(section))) {
+        void ide.setTags(moved, [...tagsNow, section]).then(() => logSent(`Tagged ${nameOf(moved)}: ${section}.`));
+      }
+    }
     render();
   });
 }
@@ -487,7 +495,7 @@ function statusGroups(rows: Row[], rowFor: (r: Row) => HTMLElement): HTMLElement
       render();
     };
     out.push(head);
-    if (!closed) out.push(...members.map(rowFor));
+    if (!closed) out.push(...members.map((r) => { const el = rowFor(r); el.dataset.section = name; return el; }));
   };
   for (const t of tags) section(t, shown.filter((r) => r.view?.tags.some((x) => tagKey(x) === tagKey(t))));
   section(UNTAGGED, shown.filter((r) => !r.view?.tags.length));
