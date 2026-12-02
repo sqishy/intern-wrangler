@@ -1158,7 +1158,7 @@ function setupSplitter(): void {
   };
 }
 
-// ---------- Queue tab ----------
+// ---------- Resources tab (was Queue; renamed by him 2026-12-02) ----------
 let view: 'work' | 'queue' | 'msgs' | 'work-q' = 'work';
 
 function waitText(w: NonNullable<SessionView['waitsOn']>): string {
@@ -1192,7 +1192,7 @@ function chip(name: string, color: string, label: string): HTMLElement {
   return h('span', { class: 'chip' }, dot(color), h('span', { class: 'n' }, name), l);
 }
 
-// ---------- Work tab ----------
+// ---------- Queue tab (each session's task list; was Work, renamed by him 2026-12-02) ----------
 // Each running session's open task list (Claude Code's TaskCreate / TaskUpdate lists, src/core/tasks.ts): one column per session,
 // grouped by his tags, the step in progress on top and highlighted, teammates' steps under their names. Click opens the session.
 let workSig = '';
@@ -1236,7 +1236,7 @@ function renderWorkQueue(): void {
     if (un.length) groups.push(h('h3', { class: 'wq-group' }, UNTAGGED), grid(un));
   } else groups.push(grid(running));
   box.replaceChildren(
-    h('div', {}, h('h2', {}, 'Work'), h('p', { class: 'lead' }, "Each running session's open task list (its TaskCreate / TaskUpdate steps), the current step on top. Click to open the session.")),
+    h('div', {}, h('h2', {}, 'Queue'), h('p', { class: 'lead' }, "Each running session's open tasks (whole features or builds), the current step on top. Click to open the session.")),
     ...(running.length ? groups : [h('p', { class: 'empty' }, 'No session is running.')]));
 }
 
