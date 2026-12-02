@@ -26,3 +26,4 @@ Read `docs/DESIGN.md` and `TODO.md` before working. Commit after each change. Ad
 - No AskUserQuestion clickable prompts; plain-text numbered choices. Paths shown to him as `C:/...`.
 - **Task lists hold big tasks only.** His words (2026-12-02): "I'd prefer just big tasks. full features or builds really". The Work tab
   and agent rule 7 (`docs/agent-rules.md`) are for whole features, builds or jobs, never the small steps inside them.
+- **Task tools only in the app's own sessions.** He declined (2026-12-02) setting CLAUDE_CODE_ENABLE_TODO_TOOLS globally: "the app's own sessions are enough".
