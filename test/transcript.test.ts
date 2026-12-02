@@ -260,13 +260,11 @@ describe('running or not', () => {
     applyHookEvent(s, { ts: T0 - 10, event: 'Stop', session_id: 'S', claude_pid: 99, claude_started: 1 });
     expect([s.pid, s.pidStarted]).toEqual([111, 5]);
   });
-  it('hosted: the pty decides; else the process; with none known, only recent transcripts', () => {
-    const now = T0 + 3600_000;
-    expect(isRunning({ liveness: 'dead', lastActivity: now }, true, now)).toBe(true);
-    expect(isRunning({ liveness: 'alive', lastActivity: 0 }, false, now)).toBe(false);
-    expect(isRunning({ liveness: 'alive', lastActivity: 0 }, null, now)).toBe(true);
-    expect(isRunning({ liveness: 'dead', lastActivity: now }, null, now)).toBe(false);
-    expect(isRunning({ liveness: 'unknown', lastActivity: now - 5 * 60_000 }, null, now)).toBe(true);
-    expect(isRunning({ liveness: 'unknown', lastActivity: now - 15 * 60_000 }, null, now)).toBe(false);
+  it('everything is listed except what has ended (hosted: the pty decides)', () => {
+    expect(isRunning({ liveness: 'dead' }, true)).toBe(true);
+    expect(isRunning({ liveness: 'alive' }, false)).toBe(false);
+    expect(isRunning({ liveness: 'alive' }, null)).toBe(true);
+    expect(isRunning({ liveness: 'unknown' }, null)).toBe(true);
+    expect(isRunning({ liveness: 'dead' }, null)).toBe(false);
   });
 });

@@ -402,13 +402,11 @@ export function sameEvent(prev: HookEvent | undefined, e: HookEvent): boolean {
 export type Liveness = 'alive' | 'dead' | 'unknown';
 
 /**
- * Whether a session counts as running, for the Status column and the waiting list: a hosted session while its pty is alive; any
- * other while its claude process is alive; with no process known (closed before the hooks recorded pids), only if its
- * transcript was written in the last `recentMs`.
+ * Whether a session is listed (Status column, waiting list): everything except the ended ones (his rule, 2026-12-02: "just
+ * filter out the ones marked ended"). A hosted session is ended when its pty has exited; any other when a SessionEnd was seen
+ * or its claude process (pid from the hooks) is gone.
  */
-export function isRunning(v: { liveness: Liveness; lastActivity: number }, hostedAlive: boolean | null, now: number, recentMs = 10 * 60_000): boolean {
+export function isRunning(v: { liveness: Liveness }, hostedAlive: boolean | null): boolean {
   if (hostedAlive !== null) return hostedAlive;
-  if (v.liveness === 'alive') return true;
-  if (v.liveness === 'dead') return false;
-  return now - v.lastActivity < recentMs;
+  return v.liveness !== 'dead';
 }

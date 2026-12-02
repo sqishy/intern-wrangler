@@ -229,7 +229,7 @@ function select(s: typeof selected): void {
 // ---------- render ----------
 interface Row { key: string; name: string; status: string; since: number; detail: string; hosted: Tab | null; view: SessionView | null; running: boolean }
 let runningIds = new Set<string>(); // sessions shown as running (the waiting list follows the same rule)
-let showEnded = false;
+let showEnded = localStorage.getItem('showEnded') === '1'; // the checkbox at the bottom of the Status column
 
 function rows(): Row[] {
   const out: Row[] = [];
@@ -244,7 +244,7 @@ function rows(): Row[] {
     else if ((status === 'other' || status === 'blocked') && s.waitsOn) detail = waitText(s.waitsOn);
     else if (s.interrupted) detail = 'Interrupted by you';
     else detail = (s.lastAssistantText ?? s.lastPrompt ?? '').split('\n').find((l) => l.trim()) ?? '';
-    const running = isRunning(s, hosted ? hosted.alive : null, Date.now());
+    const running = isRunning(s, hosted ? hosted.alive : null);
     out.push({ key: s.sessionId, name: displayName(s), status: running || status === 'exited' ? status : 'ended', since: status === 'you' || status === 'finished' ? s.phaseSince || s.lastActivity : s.lastActivity, detail, hosted, view: s, running });
   }
   for (const t of tabs.values()) {
@@ -278,6 +278,28 @@ function render(): void {
 
   // status column
   const list = $('status-list');
+  /**
+   * "Resume here": a new tab running claude --resume <id> in the session's folder. A session that may still be open somewhere
+   * else (a read-only one that is running) asks once to close it there first: two copies of one session would both write to it.
+   */
+  const resumeButton = (r: Row, mayBeOpen: boolean): HTMLElement => {
+    const asked = resumeAsked.has(r.key);
+    const b = h('button', { type: 'button', class: 'row-resume', title: `claude --resume ${r.key}` }, mayBeOpen && asked ? 'Closed it there? Resume here' : 'Resume here');
+    b.onclick = (e) => {
+      e.stopPropagation();
+      if (mayBeOpen && !asked) { resumeAsked.add(r.key); render(); return; }
+      resumeAsked.delete(r.key);
+      void resumeTab(r.key, r.view?.cwd ?? r.hosted?.cwd ?? null);
+    };
+    return b;
+  };
+  const rowEl = (r: Row, sel: boolean, extra: string): HTMLElement => {
+    const el = h('div', { role: 'button', tabindex: '0', class: 'row' + (sel ? ' sel' : '') + extra, 'aria-pressed': String(sel) });
+    const open = () => (r.hosted ? select({ kind: 'tab', id: r.hosted.id }) : select({ kind: 'external', sessionId: r.key }));
+    el.onclick = open;
+    el.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } };
+    return el;
+  };
   list.replaceChildren(...all.map((r) => {
     const st = STATES[r.status];
     const sel = (selected?.kind === 'tab' && r.hosted?.id === selected.id) || (selected?.kind === 'external' && selected.sessionId === r.key);
@@ -292,44 +314,32 @@ function render(): void {
       label.append(pct);
     }
     label.title = contextTip(c);
-    const b = h('button', { type: 'button', class: 'row' + (sel ? ' sel' : ''), 'aria-pressed': String(sel) },
-      dot(st.color),
+    const el = rowEl(r, sel, '');
+    el.append(dot(st.color),
       h('span', { class: 'row-body' },
         h('span', { class: 'row-top' }, h('span', { style: 'display:flex;min-width:0;align-items:baseline' }, name, tag), h('span', { class: 'row-since' }, ago(r.since, now))),
         label,
-        h('span', { class: 'row-detail' }, r.detail)));
-    b.onclick = () => r.hosted ? select({ kind: 'tab', id: r.hosted.id }) : select({ kind: 'external', sessionId: r.key });
-    return b;
+        h('span', { class: 'row-detail' }, r.detail),
+        r.hosted ? null : h('span', { class: 'row-actions' }, resumeButton(r, true))));
+    return el;
   }));
   if (!all.length) list.append(h('p', { class: 'empty' }, 'No session is running.'));
-  // Ended sessions: hidden by default; shown greyed, each with Resume.
-  if (endedRows.length) {
-    const toggle = h('button', { type: 'button', class: 'ended-toggle', 'aria-expanded': String(showEnded) },
-      `${showEnded ? 'Hide' : 'Show'} ended sessions (${endedRows.length})`);
-    toggle.onclick = () => { showEnded = !showEnded; render(); };
-    list.append(toggle);
-    if (showEnded) {
-      for (const r of endedRows.sort((a, b) => (b.view?.lastActivity ?? 0) - (a.view?.lastActivity ?? 0))) {
-        const cwd = r.view?.cwd ?? r.hosted?.cwd ?? null;
-        const unsure = r.view?.liveness === 'unknown' && !r.hosted; // no process known: it might still be open somewhere
-        const asked = resumeAsked.has(r.key);
-        const resume = h('button', { type: 'button', class: 'ended-resume', title: `claude --resume ${r.key}` },
-          unsure && asked ? 'Closed elsewhere? Resume' : 'Resume');
-        resume.onclick = (e) => {
-          e.stopPropagation();
-          if (unsure && !asked) { resumeAsked.add(r.key); render(); return; }
-          resumeAsked.delete(r.key);
-          void resumeTab(r.key, cwd);
-        };
-        const row = h('div', { class: 'row ended-row', title: unsure ? 'No running process is known for this session; it was last active ' + ago(r.view?.lastActivity ?? 0, now) + ' ago' : 'Ended' },
-          dot('#5f646c'),
-          h('span', { class: 'row-body' },
-            h('span', { class: 'row-top' }, h('span', { class: 'row-name' }, r.name), h('span', { class: 'row-since' }, ago(r.view?.lastActivity ?? r.since, now))),
-            h('span', { class: 'row-detail' }, r.detail)),
-          resume);
-        row.onclick = () => r.hosted ? select({ kind: 'tab', id: r.hosted.id }) : select({ kind: 'external', sessionId: r.key });
-        list.append(row);
-      }
+
+  // Ended sessions: a checkbox at the bottom (remembered); when on, listed greyed, each with "Resume here".
+  const box = h('input', { type: 'checkbox', id: 'show-ended' }) as HTMLInputElement;
+  box.checked = showEnded;
+  box.onchange = () => { showEnded = box.checked; localStorage.setItem('showEnded', showEnded ? '1' : '0'); render(); };
+  list.append(h('label', { class: 'ended-toggle', for: 'show-ended' }, box, ` Show ended sessions (${endedRows.length})`));
+  if (showEnded) {
+    for (const r of endedRows.sort((a, b) => (b.view?.lastActivity ?? 0) - (a.view?.lastActivity ?? 0))) {
+      const el = rowEl(r, false, ' ended-row');
+      el.title = 'Ended';
+      el.append(dot('#5f646c'),
+        h('span', { class: 'row-body' },
+          h('span', { class: 'row-top' }, h('span', { class: 'row-name' }, r.name), h('span', { class: 'row-since' }, ago(r.view?.lastActivity ?? r.since, now))),
+          h('span', { class: 'row-detail' }, r.detail),
+          h('span', { class: 'row-actions' }, resumeButton(r, false))));
+      list.append(el);
     }
   }
 

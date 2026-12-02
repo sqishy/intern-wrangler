@@ -10,6 +10,7 @@ import {
   type HookEvent, type Liveness, type SessionState, type Status, type Ticket,
 } from './transcript';
 import { listLocks, listTickets, listWaits, type LockFile, type TicketFile, type WaitFile } from '../fleet/store';
+import { accountForUnknown } from './liveness';
 import { buildQueue, type Chain, type QSession, type ResourceView } from './queue';
 import { accountLimits, levelFor, parseStatusSnapshot, pickContext, type ContextUse, type Level, type LimitView, type StatusSnapshot } from './usage';
 
@@ -29,6 +30,8 @@ export interface WatcherOptions {
   debounceMs: number;
   /** Is this claude process (pid + start time) still running? null = cannot tell. Injected by the app (needs the OS). */
   pidAlive?: (pid: number, started: number | null) => boolean | null;
+  /** The running claude processes (pid, command line), or null while unknown. Accounts for sessions with no recorded pid. */
+  claudeProcesses?: () => { pid: number; cmd: string }[] | null;
 }
 
 export function defaultWatcherOptions(): WatcherOptions {
@@ -331,6 +334,17 @@ export class FleetWatcher extends EventEmitter {
       }
       const tk = ticketFor(s);
       if (tk && (tk.kind === 'permission' || (!asked.length && !closedDerived.has(tk.key)))) tickets.push(tk);
+    }
+    // Sessions with no recorded process: match them to running claude processes, or take them as gone.
+    const procs = this.opts.claudeProcesses?.();
+    if (procs) {
+      const unknown = sessions.filter((v) => v.liveness === 'unknown').map((v) => ({ id: v.sessionId, lastActivity: v.lastActivity }));
+      const known = new Set(sessions.filter((v) => v.liveness === 'alive' && v.pid != null).map((v) => v.pid!));
+      const r = accountForUnknown(unknown, known, procs);
+      for (const v of sessions) {
+        if (r.alive.has(v.sessionId)) { v.liveness = 'alive'; v.pid = r.alive.get(v.sessionId)!; }
+        else if (r.gone.has(v.sessionId)) { v.liveness = 'dead'; v.status = 'ended'; }
+      }
     }
     sessions.sort((a, b) => b.lastActivity - a.lastActivity);
     tickets.sort((a, b) => a.since - b.since); // longest wait first

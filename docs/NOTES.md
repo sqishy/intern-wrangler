@@ -243,12 +243,17 @@ shortcut (`npm run install-shortcut`, also repaired on start if it exists but po
 `node_modules/electron/dist/electron.exe "<repo>"` with `assets/icon.ico` and AppUserModelID `agent-ide`. No Windows toasts (his
 rule): new tickets flash the taskbar button.
 
-## Running sessions only (2026-12-02)
+## Ended sessions are hidden (2026-12-02)
 
-The Status column and the waiting list show only running sessions; the rest sit behind "Show ended sessions (N)" at the bottom
-of the Status column (greyed, each with Resume; a session with no known process asks once before resuming, since it might still be
-open somewhere). Rule (`isRunning` in `src/core/transcript.ts`): hosted = its pty is alive in the session host; otherwise its claude
-process is alive; with no process known, only if its transcript was written in the last 10 minutes.
+His rule: "just filter out the ones marked ended". The Status column and the waiting list list every session except the ended ones
+(`isRunning` in `src/core/transcript.ts`); a checkbox at the bottom of the Status column, "Show ended sessions (N)" (remembered in
+localStorage), lists them greyed, each with "Resume here" (a new tab running `claude --resume <id>` in its folder). Running
+read-only sessions also have "Resume here"; it asks once to close the session in its other terminal first. Ended means: a hosted
+session whose pty exited; a SessionEnd; a claude process (pid from the hooks) that is gone; or a session with no recorded pid that
+the claude process list cannot account for (`src/core/liveness.ts`: a claude.exe whose command line names the session is that
+session; otherwise only as many unknown sessions can be running as there are claude.exe processes not known to belong to a session,
+and the most recently active of them are kept). Checked on his machine (read-only): 7 claude.exe processes, 7 sessions listed,
+17 behind the checkbox; my killed test sessions, which had no pid, were among the ended.
 
 - **The claude pid.** `hooks/fleet-hook.mjs` walks up from its parent to the first `claude.exe` (checked: node <- bash <- bash <-
   bash <- claude.exe for a Bash-tool child; for a hook the shell chain is shorter) using one PowerShell CIM query (~0.4 s), and
@@ -256,10 +261,7 @@ process is alive; with no process known, only if its transcript was written in t
   runs on SessionStart (a resume is a new process), when no cache exists, or when the cached pid has died; other events cost only a
   file read (~75 ms total per hook, as before). Checked with a print-mode session in scratch: pid recorded on SessionStart, the
   session listed while its process ran and moved to the ended list when it exited.
-- **In the app** (`src/main/procs.ts`): `process.kill(pid, 0)` on every snapshot; the pid's start time is checked against a process
-  list (same PowerShell query, in the background, at most once a minute and only when a pid is not verified yet) so a reused pid is
-  not taken for the session. A dead process marks the session ended: its question leaves the waiting list and its locks are released.
-- Sessions that have been idle since before the hook recorded pids (2026-12-02 ~1 pm) have no pid until their next event; they are
-  listed only while their transcript is fresh (10 min).
+- **In the app** (`src/main/procs.ts`): `process.kill(pid, 0)` on every snapshot; one background PowerShell query at start and every
+  2 minutes lists processes (start times, and the claude.exe command lines), so a reused pid is not taken for the session. A dead process marks the session ended: its question leaves the waiting list and its locks are released.
 - Gotcha: the hook file is live for every session on the machine. An edit through a Python heredoc turned `\r?\n` into a raw line
   break and broke it (a syntax error) for about a minute. Edit it with the Edit tool, then `node --check hooks/fleet-hook.mjs`.

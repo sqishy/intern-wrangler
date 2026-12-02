@@ -91,7 +91,7 @@ function releaseEnded(sessionId: string, name: string): void {
 let rosterKey = '';
 /** The fleet's sessions for the `who` tool, written when they change. */
 function updateRoster(snap: Snapshot, hosted: Set<string>): void {
-  const sessions: RosterEntry[] = snap.sessions.filter((s) => isRunning(s, hosted.has(s.sessionId) ? true : null, Date.now())).map((s) => ({
+  const sessions: RosterEntry[] = snap.sessions.filter((s) => isRunning(s, hosted.has(s.sessionId) ? true : null)).map((s) => ({
     id: s.sessionId, title: s.title ?? s.project, folder: s.cwd, state: s.status, hosted: hosted.has(s.sessionId), last_activity: s.lastActivity,
   }));
   const key = JSON.stringify(sessions.map((s) => [s.id, s.title, s.state, s.hosted]));
@@ -206,8 +206,8 @@ app.whenReady().then(async () => {
   createWindow();
 
   // Running or not: the claude process of each session (pid from the hooks), checked cheaply; start times now and then.
-  const pids = new PidChecker(60_000, () => watcher.rescan());
-  const watcher = new FleetWatcher({ ...defaultWatcherOptions(), stalledAfterMs: Number(flagValue('stalled-min') ?? 10) * 60_000, pidAlive: pids.alive });
+  const pids = new PidChecker(120_000, () => watcher.rescan());
+  const watcher = new FleetWatcher({ ...defaultWatcherOptions(), stalledAfterMs: Number(flagValue('stalled-min') ?? 10) * 60_000, pidAlive: pids.alive, claudeProcesses: pids.claudeProcesses });
   watcher.on('snapshot', (snap: Snapshot, initial: boolean) => {
     lastSnapshot = snap;
     updateRoster(snap, new Set(ptys.list().filter((t) => t.alive).map((t) => t.sessionId)));
@@ -221,6 +221,7 @@ app.whenReady().then(async () => {
   });
   watcher.on('warn', (m) => console.warn(m));
   watcher.start();
+  pids.start();
 
   const cpuFile = flagValue('cpu-log');
   const cpu = cpuFile ? new CpuLog(path.resolve(cpuFile)) : null;

@@ -9,5 +9,3 @@
 - [ ] Session host: started without CREATE_BREAKAWAY_FROM_JOB (Node cannot set it); fine from the Start menu, but a launcher that puts
       the app in a kill-on-close job would take the host with it. A tiny native or PowerShell/WMI starter could avoid that
 - [ ] Locks of hosted sessions that end while the app is closed are released only when the app next sees their SessionEnd
-- [ ] Sessions idle since before the hook recorded pids only show once they have a fresh event (their next prompt); a running claude.exe
-      cannot be tied to its session without one
