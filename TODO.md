@@ -1,5 +1,15 @@
 # Open work
 
+## Queue from the user, 2026-12-02 (in this order; delete each when committed)
+- [ ] Hide test sessions from his app entirely (env marker from the dev host via the fleet hook; anything under agent-ide/scratch;
+      postman and auto-name runs). Only the dev app shows them. Hide today's leftovers too
+- [ ] End leftover test sessions still running (envtest-81 / -61 / -9d, "Rename tool test")
+- [ ] Image paste into the question pane (Ctrl+V, drag-drop, thumbnails; Claude Code's own paste if reliable, else saved PNG paths)
+- [ ] Dropping a session into a tag section also adds that tag (his answer; keeps other tags; Untagged = no change)
+- [ ] Ctrl+Alt+M + "Mark stutter": append "<HH:mm:ss>,_MARK_,0,0,0" to E:\cpu-log\cpu-YYYY-MM-DD.csv, flash "Marked h:mm:ss pm"
+- [ ] Work tab: per-session columns (grouped by tag) of each session's unfinished task list from its transcript, current item on top,
+      teammates nested; NOT in the Status column. Agent rule: keep a task list for multi-step jobs
+
 - [ ] He tries step 0 himself with music playing: any stutter or audio dropout is a bug (fallback: Tauri backend)
 - [ ] Context window table (`src/core/usage.ts`) knows only Opus 5.5 and `[1m]` ids; add others (e.g. Fable 5.2) when a status line shows them
 - [ ] Subagent transcripts (`<session>/subagents/*.jsonl`) are ignored; decide whether the Status column shows them
