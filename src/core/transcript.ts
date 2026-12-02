@@ -239,7 +239,13 @@ export function applyHookEvent(s: SessionState, e: HookEvent): void {
     }
     case 'Stop':
       s.permission = null;
-      if (Array.isArray(e.background_tasks)) s.backgroundTasks = e.background_tasks.length;
+      // Entries look like {id, type: "shell", status: "running", description, command}; count the ones still running.
+      if (Array.isArray(e.background_tasks)) {
+        s.backgroundTasks = e.background_tasks.filter((t) => {
+          const st = t && typeof t === 'object' ? (t as { status?: unknown }).status : undefined;
+          return typeof st !== 'string' || st === 'running' || st === 'pending';
+        }).length;
+      }
       // Stop carries the final message: no need to wait for the transcript line.
       if (typeof e.last_assistant_message === 'string' && e.last_assistant_message.trim()) {
         s.lastAssistantText = e.last_assistant_message.trim();

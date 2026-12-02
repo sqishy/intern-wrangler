@@ -238,3 +238,17 @@ describe('sameEvent', () => {
     expect(sameEvent(undefined, a)).toBe(false);
   });
 });
+
+describe('background tasks', () => {
+  it('counts the running entries of the last Stop (real shape)', () => {
+    const s = newSession('S');
+    applyHookEvent(s, { ts: T0, event: 'Stop', session_id: 'S', background_tasks: [
+      { id: 'bkqsnitde', type: 'shell', status: 'running', description: 'counter', command: 'for i in ...' },
+      { id: 'b2', type: 'shell', status: 'completed' },
+      { id: 'b3', type: 'agent' },
+    ] });
+    expect(s.backgroundTasks).toBe(2);
+    applyHookEvent(s, { ts: T0 + 5000, event: 'Stop', session_id: 'S', background_tasks: [] });
+    expect(s.backgroundTasks).toBe(0);
+  });
+});

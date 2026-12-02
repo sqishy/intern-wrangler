@@ -139,7 +139,7 @@ server.on('error', (e: NodeJS.ErrnoException) => {
 });
 
 server.listen(pipePath(), () => {
-  log(`listening on ${pipePath()}`);
+  log(`listening on ${pipePath()} (protocol ${PROTOCOL})`);
   try { fs.writeFileSync(path.join(hostHome(), 'running.json'), JSON.stringify({ pid: process.pid, version: VERSION, started })); } catch { /* */ }
 });
 

@@ -201,3 +201,44 @@ while hidden), so its screen was garbled until shown. New tabs now start at the 
   the app flashes its taskbar button when something new waits on him and the window is not focused.
 - Reading the notification database to check toasts: copy `%LOCALAPPDATA%/Microsoft/Windows/Notifications/wpndatabase.db` (+ -wal, -shm)
   and open the copy with sqlite; never open the live file.
+
+## Session host (checked live 2026-12-02)
+
+- **Layout.** `src/host/host.ts` (plain Node, ~170 lines: pty spawn, 4 MB scrollback per session, pipe server) is built to
+  `out/host/host.js` and installed with node-pty's runtime files into `%LOCALAPPDATA%/agent-ide/host/v-<sha1 of host.js + node-pty
+  version>/`. It runs under the system `node`, not Electron (so it never locks electron.exe and survives Electron upgrades). Pipe:
+  `\.\pipe\agent-ide-host-<user>`; protocol: `src/host/protocol.ts` (NDJSON: hello, spawn, write, resize, kill, forget, replay,
+  shutdown / hello, spawned, data, exit, tabs, replay). Log: `<host home>/host.log`; `running.json` has pid and version.
+- **Detached for real.** The app starts `node host.js --detach`; that process starts the real host detached and exits at once, so
+  the host's parent is gone. Checked: the host's ParentProcessId pointed at a dead process; `taskkill /F /T` on the test app's
+  Electron killed all 5 Electron processes and left the host and its claude running.
+- **The survival test.** A hosted session started a 180-second background loop writing a counter to `scratch/counter.txt` and a
+  background subagent (`sleep 75`, then "finished"). Then: `taskkill /F /T` of the whole Electron tree at counter 22; counter went
+  34 -> 53 while no UI ran; the UI reopened and reattached with the full scrollback (`30-reattached.png`); the UI was closed and
+  reopened again on a new build; the loop reached 180 without a gap and the session reported "Both are done" (the subagent finished).
+- **Host update.** With a changed host build, the reopened UI showed "Session host update waiting for 1 session to go idle"
+  (`31-host-update-waiting.png`) for as long as the session's background tasks ran; 4 s after the Stop event with no running
+  background tasks it shut the old host down, started the new one and resumed the session (same id, `--resume`), replacing the
+  dead tab. Busy = mid-turn (working, or at a permission prompt), running `background_tasks` at its last Stop (entries look like
+  `{id, type: "shell", status: "running", description, command}`), or a subagent transcript written in the last 90 s.
+- **Reload.** F5 / Ctrl+Shift+R reloads the window; the renderer asks for the host's tabs and replays them (checked).
+- **Test isolation.** `--dev-control` runs use their own pipe (`agent-ide-host-dev`) and host folder (`scratch/host-dev`), so a test
+  never shows up in or stops the host his copy uses. `AGENT_IDE_HOST_PIPE` / `AGENT_IDE_HOST_HOME` are stripped from the sessions' env.
+- **Not covered:** `CREATE_BREAKAWAY_FROM_JOB` is not set (Node cannot). If the app were started inside a Windows job that kills on
+  close, the host would be in that job too. Started from the Start menu (Explorer) there is no such job. A host crash ends its
+  sessions (resume offer); locks of sessions that end while no UI is running are released when the UI next sees their SessionEnd.
+
+## Global install (2026-12-02, by the lead with his OK)
+
+`~/.claude/settings.json` now has the five fleet hooks (`node .../hooks/fleet-hook.mjs`, async) and the status line runs through
+`hooks/statusline_tap.py` (backup: `settings.json.bak-before-agent-ide`). These files in the repo are live for every session on the
+machine: change them carefully and run their tests first. Hosted tabs add their own hooks / tap only when the global ones are
+missing, and the reader drops an event that repeats the previous one of the same session and kind within 2 s.
+
+## Launch
+
+`launch.js` is the Electron entry (`package.json` main): it rebuilds when any file in `src/`, `build.mjs` or `package.json` is newer
+than the oldest output, then loads `out/main.js`; a failed build shows the error and runs the last good build. The Start-menu
+shortcut (`npm run install-shortcut`, also repaired on start if it exists but points elsewhere) targets
+`node_modules/electron/dist/electron.exe "<repo>"` with `assets/icon.ico` and AppUserModelID `agent-ide`. No Windows toasts (his
+rule): new tickets flash the taskbar button.

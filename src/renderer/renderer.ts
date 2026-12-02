@@ -184,8 +184,13 @@ async function attachTab(tab: HostedTab): Promise<void> {
   if (tabs.has(tab.id) || attaching.has(tab.id)) return;
   attaching.add(tab.id);
   try {
+    // The same session in a dead tab (its host was updated or restarted, and it was resumed): the new tab replaces it.
+    const old = [...tabs.values()].find((x) => x.sessionId === tab.sessionId && !x.alive);
+    const wasSelected = old && selected?.kind === 'tab' && selected.id === old.id;
+    if (old) { old.term.dispose(); old.pane.remove(); tabs.delete(old.id); }
     const t = createTerminal(tab, { cols: tab.cols || 120, rows: tab.rows || 36 });
     t.alive = tab.alive;
+    if (wasSelected) selected = { kind: 'tab', id: t.id };
     const data = await ide.replay(tab.id);
     t.term.write(data);
     if (!tab.alive) t.term.write(`\r\n\x1b[90m[claude exited with code ${tab.exitCode ?? '?'}]\x1b[0m\r\n`);
