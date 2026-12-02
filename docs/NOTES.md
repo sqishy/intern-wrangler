@@ -532,3 +532,10 @@ and the most recently active of them are kept). Checked on his machine (read-onl
   dot, name, state; the current step highlighted (its `activeForm`, "Watering the plants") and the pending ones under it; teammates'
   steps under "↳ <owner>"; "after #n" for blocked steps. Click opens the session. Task file changes refresh within 2 s (fs.watch on
   the tasks folder). Agent rule 7: keep a task list for any job of more than one step.
+
+## Ignore on flagged messages (checked live 2026-12-02)
+
+- "Ignore" beside Forward / Tell the sender: the flag is dealt with. Stored per message key (msg_id, or the tool_use id of a send
+  that failed) as `~/.claude/fleet/ignored/<key>.json`; the watcher marks the feed item `ignored`, the "N flagged" badge and "Only
+  flagged" leave it out, the row stays with its flags struck through, an "ignored" chip and Undo (deletes the file). Checked: badge
+  1 → 0 → 1 with Ignore and Undo.

@@ -289,6 +289,17 @@ export function writeOrder(dir: string, order: string[], file = 'order.json'): v
   writeJson(path.join(dir, file), { order: clean, written: Date.now() } satisfies OrderFile);
 }
 
+// ---------- ignored messages (flags he has dealt with, in the Messages tab) ----------
+
+const msgKeyFile = (dir: string, key: string) => path.join(dir, 'ignored', `${key.replace(/[^\w.-]/g, '_')}.json`);
+export function setIgnored(dir: string, key: string, on: boolean): void {
+  const file = msgKeyFile(dir, key);
+  if (!on) { try { fs.unlinkSync(file); } catch { /* none */ } return; }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  writeJson(file, { key, at: Date.now() });
+}
+export function listIgnored(dir: string): string[] { return readAll<{ key: string }>(path.join(dir, 'ignored')).map((x) => x.key); }
+
 // ---------- waits ----------
 
 export function setWait(dir: string, sessionId: string, on: WaitOn): void {

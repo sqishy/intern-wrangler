@@ -203,6 +203,8 @@ button, input { font-family: inherit; }
 .m-first { color: #c9ccd1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto; }
 .m-flags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .m-flag { font-size: 12px; color: #e06c9f; }
+.m-row.ignored .m-flag { color: var(--muted); text-decoration: line-through; }
+.m-ignored { font-size: 11px; padding: 0 7px; border-radius: 999px; border: 1px solid #5f646c; color: var(--muted); }
 .m-acts { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
 .m-acts-label { font-size: 12px; color: var(--muted); }
 .m-pick { font: inherit; font-size: 12px; color: var(--text); background: var(--panel); border: 1px solid #343840; border-radius: 6px; padding: 3px 6px; max-width: 260px; }

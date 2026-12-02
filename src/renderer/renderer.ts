@@ -43,6 +43,7 @@ interface IdeApi extends LinkApi, ViewerApi {
   postMessage(to: string, text: string): Promise<{ ok: boolean; detail: string }>;
   setTags(sessionId: string, tags: string[]): Promise<string[]>;
   setOrder(order: string[]): Promise<boolean>;
+  ignoreMessage(key: string, on: boolean): Promise<boolean>;
   markStutter(): Promise<{ ok: boolean; at: number; file: string; error: string }>;
   onStutterMarked(cb: (r: { ok: boolean; at: number; file: string; error: string }) => void): () => void;
   suggestName(sessionId: string): Promise<{ ok: boolean; name: string; detail: string }>;
@@ -1305,12 +1306,21 @@ function msgActions(m: FeedItem): HTMLElement {
     msgsSig = ''; render();
   };
   for (const el of [pick, fwd, tell]) el.addEventListener('click', (e) => e.stopPropagation());
-  box.append(h('span', { class: 'm-acts-label' }, 'Forward to'), pick, fwd, tell);
+  // Ignore: the flag is dealt with; the row stays, marked, with Undo (stored per message in ~/.claude/fleet/ignored/).
+  const ign = h('button', { type: 'button', class: 'm-act', title: 'Already dealt with: stop counting it as flagged' }, 'Ignore');
+  ign.onclick = (e) => { e.stopPropagation(); void ide.ignoreMessage(m.key, true); };
+  box.append(h('span', { class: 'm-acts-label' }, 'Forward to'), pick, fwd, tell, ign);
   return box;
 }
 
+function ignoredMark(m: FeedItem): HTMLElement {
+  const undo = h('button', { type: 'button', class: 'm-act' }, 'Undo');
+  undo.onclick = (e) => { e.stopPropagation(); void ide.ignoreMessage(m.key, false); };
+  return h('span', { class: 'm-acts' }, h('span', { class: 'm-ignored' }, 'ignored'), undo);
+}
+
 function renderMessages(now: number): void {
-  const flagged = snap.messages.filter((m) => m.flags.length);
+  const flagged = snap.messages.filter((m) => m.flags.length && !m.ignored);
   const badge = $('msgs-badge');
   badge.hidden = flagged.length === 0;
   badge.textContent = `${flagged.length} flagged`;
@@ -1318,7 +1328,7 @@ function renderMessages(now: number): void {
   box.hidden = view !== 'msgs';
   if (view !== 'msgs') return;
   const list = msgsOnlyFlagged ? flagged : snap.messages;
-  const sig = JSON.stringify([list.map((m) => [m.key, m.status, m.flags, msgOpen.has(m.key)]), msgsOnlyFlagged, Math.floor(now / 30_000), [...posting], snap.sessions.map((s) => [s.address, s.status])]);
+  const sig = JSON.stringify([list.map((m) => [m.key, m.status, m.flags, !!m.ignored, msgOpen.has(m.key)]), msgsOnlyFlagged, Math.floor(now / 30_000), [...posting], snap.sessions.map((s) => [s.address, s.status])]);
   if (sig === msgsSig) return;
   msgsSig = sig;
   const only = h('input', { type: 'checkbox', id: 'msgs-only' }) as HTMLInputElement;
@@ -1337,12 +1347,12 @@ function renderMessages(now: number): void {
     chipEl.style.color = st.color; chipEl.style.borderColor = st.color;
     const first = m.body.split('\n').find((l) => l.trim()) ?? '';
     const open = msgOpen.has(m.key);
-    const row = h('div', { class: 'm-row' + (m.flags.length ? ' flagged' : ''), role: 'button', tabindex: '0', 'aria-expanded': String(open) },
+    const row = h('div', { class: 'm-row' + (m.flags.length && !m.ignored ? ' flagged' : '') + (m.ignored ? ' ignored' : ''), role: 'button', tabindex: '0', 'aria-expanded': String(open) },
       h('div', { class: 'm-top' },
         h('span', { class: 'm-time', title: new Date(m.at).toLocaleString() }, ago(m.at, now)),
         nameEl(m.from), h('span', { class: 'm-arrow' }, '→'), nameEl(m.to), chipEl,
         h('span', { class: 'm-first' }, first)),
-      m.flags.length ? h('div', { class: 'm-flags' }, ...m.flags.map((f) => h('span', { class: 'm-flag' }, f)), msgActions(m)) : null,
+      m.flags.length ? h('div', { class: 'm-flags' }, ...m.flags.map((f) => h('span', { class: 'm-flag' }, f)), m.ignored ? ignoredMark(m) : msgActions(m)) : null,
       open ? h('div', { class: 'm-body' }, ...linkifyText(m.body, links, null, logSent)) : null);
     const toggle = () => { if (open) msgOpen.delete(m.key); else msgOpen.add(m.key); msgsSig = ''; render(); };
     row.onclick = (e) => { if (!(e.target as HTMLElement).closest('a, button')) toggle(); };

@@ -12,7 +12,7 @@ import { FleetWatcher, defaultWatcherOptions, type Snapshot } from '../core/flee
 import { PtyHost, type HostedTab } from './ptyHost';
 import { PidChecker } from './procs';
 import { isRunning } from '../core/transcript';
-import { closeDerived, closeTickets, fleetDir, markNameSynced, setName, setTags, writeOrder, pruneTickets, readLock, releaseSession, unlock, writeRoster, type RosterEntry } from '../fleet/store';
+import { closeDerived, closeTickets, fleetDir, markNameSynced, setIgnored, setName, setTags, writeOrder, pruneTickets, readLock, releaseSession, unlock, writeRoster, type RosterEntry } from '../fleet/store';
 import { CpuLog } from './cpuLog';
 import { startDevControl } from './devControl';
 
@@ -321,6 +321,7 @@ app.whenReady().then(async () => {
   const doMark = () => { const r = markStutter(flag('dev-control') ? path.join(SCRATCH, 'cpu-log') : undefined); win?.webContents.send('stutter:marked', r); return r; };
   ipcMain.handle('stutter:mark', () => doMark());
   if (!flag('dev-control') && !globalShortcut.register('CommandOrControl+Alt+M', doMark)) console.warn('[mark] Ctrl+Alt+M is taken by another program');
+  ipcMain.handle('msg:ignore', (_e, key: string, on: boolean) => { setIgnored(watcher.opts.fleetDir, key, on); watcher.rescan(); return true; });
   ipcMain.handle('order:set', (_e, order: string[]) => { writeOrder(watcher.opts.fleetDir, order, watcher.opts.orderFile); return true; });
   ipcMain.handle('session:tags', (_e, sessionId: string, tags: string[]) => { const t = setTags(watcher.opts.fleetDir, sessionId, tags); watcher.rescan(); return t; });
   ipcMain.handle('session:nameSynced', (_e, sessionId: string, name: string) => { markNameSynced(watcher.opts.fleetDir, sessionId, name); return true; });

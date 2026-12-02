@@ -74,6 +74,8 @@ export interface FeedItem {
   flags: string[];
   /** For "Forward to…": the session it seems meant for, when a flag names one. */
   meantFor: string | null;
+  /** He marked its flags as dealt with (Ignore): it stays in the feed but is not counted as flagged. */
+  ignored?: boolean;
 }
 
 const words = (s: string) => s.toLowerCase();
