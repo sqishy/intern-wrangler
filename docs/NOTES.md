@@ -334,3 +334,24 @@ and the most recently active of them are kept). Checked on his machine (read-onl
   `"<electron.exe>" "<repo>"`, the same as the shortcut, display name "Agent IDE", icon). Read back from the window's property store
   with `tools/window-props.ps1 -ProcessId <electron main pid>`. A pin made before this fix keeps the bare command: unpin it and pin again
   (or pin "Agent IDE" from Start).
+
+## Clickable paths and URLs (checked live 2026-12-02, test host, hidden window)
+
+- **Detection** is pure: `src/core/links.ts` (`findLinks`, tests in `test/links.test.ts`). URLs (http/https, balanced `()`/`[]` kept),
+  `C:/...` and `C:\...` (spaces only inside quotes/backticks), Git Bash `/c/...` (opened as `C:/...`), `~/...`, and relative paths
+  (`docs/x.md`, `TODO.md`); trailing `. , : ; ! ? ' " )` are not part of the link, `:line(:col)` is linked but stripped for opening,
+  version numbers (`v2.1.334`) are not paths.
+- **Terminals:** `registerTerminalLinks` in `src/renderer/termLinks.ts` (an xterm link provider). The main process resolves every path
+  candidate (`path:resolve`: Git Bash form, `~`, relative against the tab's folder) and only paths that exist become links (cached
+  10 s). Plain click opens (`path:open`: exists check, then `shell.openPath`, folders in Explorer; `url:open`: http(s) only,
+  `shell.openExternal`); a drag selects (the click is ignored while there is a selection). A failure goes to the Sent list, never a
+  dialog.
+- **Claude Code wraps its own text, and xterm also marks it wrapped:** a long path in a reply came out as
+  `● 1. C:/Users/.../docs/NOTES.m` (row filled to the last column) + `     d.` (Ink's indent written into the next row, which xterm
+  flags `isWrapped`). So rows are joined when xterm says wrapped or the row above is full, and an indented continuation is read two
+  ways: indent dropped (joined) and kept apart; the longer existing link wins. Checked: the split NOTES.md path is one link
+  underlined over both rows; `C:/nope/missing.md` is not a link.
+- **Question pane:** the run-up and the question are linkified (`linkifyText`): URLs and absolute paths only (relative paths are not
+  checked there). Checked on one of his real questions (a `.blend` path).
+- Dev checks: `__dev.links(tab)` lists every link in a tab's buffer, `__dev.readings(tab, row)` shows the joined text of a row.
+  Clicking was not tried live (it would open his programs over his work); `path:open` on a missing file returns "not found".

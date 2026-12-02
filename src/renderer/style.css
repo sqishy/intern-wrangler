@@ -107,6 +107,8 @@ button, input { font-family: inherit; }
 .question { border-left: 0; }
 .q-sub { margin: 4px 18px 0; font-size: 12px; color: var(--muted); }
 .q-thread { display: flex; flex-direction: column; gap: 10px; }
+.plink { color: inherit; text-decoration: underline; text-decoration-color: rgba(138,180,248,.55); text-underline-offset: 2px; cursor: pointer; }
+.plink:hover { color: var(--blue); text-decoration-color: currentColor; }
 .q-step { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
 .q-step.tool { font-family: var(--mono); font-size: 12px; color: #8b929c; }
 .q-step.agent { font-size: 15px; color: #d4d7dc; }

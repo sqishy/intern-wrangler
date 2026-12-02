@@ -2,7 +2,9 @@
 // desktop notifications, CPU log, and (with --dev-control) a localhost control port for automated checks.
 import { app, BrowserWindow, ipcMain, dialog, shell } from 'electron';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
+import { fromGitBash } from '../core/links';
 import { FleetWatcher, defaultWatcherOptions, type Snapshot } from '../core/fleetWatcher';
 import { PtyHost, type HostedTab } from './ptyHost';
 import { PidChecker } from './procs';
@@ -284,6 +286,26 @@ app.whenReady().then(async () => {
     return true;
   });
   ipcMain.handle('session:nameSynced', (_e, sessionId: string, name: string) => { markNameSynced(watcher.opts.fleetDir, sessionId, name); return true; });
+  // Clickable paths and URLs (src/renderer/termLinks.ts): resolve a batch of candidates against the session's folder (null = no such
+  // file or folder), open one with its default program / Explorer, open an http(s) URL in his browser.
+  ipcMain.handle('path:resolve', (_e, cwd: string | null, targets: string[]) => targets.map((t) => {
+    try {
+      let p = fromGitBash(t);
+      if (/^~[\\/]/.test(p)) p = path.join(os.homedir(), p.slice(2));
+      if (!path.isAbsolute(p) || /^[\\/][^\\/]/.test(p)) { if (!cwd || /^[\\/]/.test(p)) return null; p = path.resolve(cwd, p); }
+      const st = fs.statSync(p);
+      return { abs: path.normalize(p), dir: st.isDirectory() };
+    } catch { return null; }
+  }));
+  ipcMain.handle('path:open', async (_e, abs: string) => {
+    if (!fs.existsSync(abs)) return 'not found';
+    return shell.openPath(abs); // '' when it opened
+  });
+  ipcMain.handle('url:open', async (_e, url: string) => {
+    if (!/^https?:\/\//i.test(url)) return false;
+    await shell.openExternal(url);
+    return true;
+  });
   // Free a resource whose holder is stuck: it goes to the next in line.
   ipcMain.handle('resource:free', (_e, resource: string) => {
     const l = readLock(fleetDir(), resource);

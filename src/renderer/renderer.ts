@@ -2,6 +2,7 @@
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebglAddon } from '@xterm/addon-webgl';
+import { linkifyText, linksForRow, readingsForRow, registerTerminalLinks, type LinkApi } from './termLinks';
 import { TERMINAL_OPTIONS, TERMINAL_THEME, loadTerminalFont } from './termTheme';
 import type { Snapshot, SessionView } from '../core/fleetWatcher';
 import type { Ticket } from '../core/transcript';
@@ -10,7 +11,7 @@ import { isRunning } from '../core/transcript';
 import { inputBoxEmpty, keysForItem, parseMenu } from '../core/promptMenu';
 
 interface HostedTab { id: string; sessionId: string; cwd: string; pid: number; alive: boolean; exitCode: number | null; cols: number; rows: number }
-interface IdeApi {
+interface IdeApi extends LinkApi {
   defaults(): Promise<{ cwd: string; renderer: string }>;
   pickFolder(): Promise<string | null>;
   fleet(): Promise<Snapshot | null>;
@@ -131,6 +132,7 @@ function createTerminal(tab: HostedTab, size: { cols: number; rows: number }): T
   const fit = new FitAddon();
   term.loadAddon(fit);
   term.open(pane);
+  registerTerminalLinks(term, ide, () => tab.cwd, logSent);
   // The WebGL renderer is attached only while the tab is on screen (setGl): Chromium allows about 16 live WebGL contexts
   // per page, so one per tab would run out with many tabs. Hidden tabs keep their buffer and render with the DOM renderer.
   const renderer: 'webgl' | 'dom' = 'dom';
@@ -653,9 +655,11 @@ function renderQuestion(t: Ticket | null, now: number): void {
   const steps = t.source === 'agent'
     ? [...t.steps.filter((st) => !(st.k === 'tool' && st.t.startsWith('mcp__fleet__'))), { k: 'agent' as const, t: t.context }]
     : t.steps.length ? t.steps : [{ k: 'agent' as const, t: t.context }];
+  const cwdOfTicket = snap.sessions.find((s) => s.sessionId === t.sessionId)?.cwd ?? hosted?.cwd ?? null;
   const thread = h('div', { class: 'q-thread' }, ...steps.map((st, i) => {
     const last = i === steps.length - 1 && st.k === 'agent';
-    return h('div', { class: last ? 'q-ask' : `q-step ${st.k}` }, st.k === 'tool' ? '● ' + st.t : st.k === 'you' ? '> ' + st.t : st.t);
+    const text = st.k === 'tool' ? '● ' + st.t : st.k === 'you' ? '> ' + st.t : st.t;
+    return h('div', { class: last ? 'q-ask' : `q-step ${st.k}` }, ...linkifyText(text, ide, cwdOfTicket, logSent));
   }));
   const form = h('form', { class: 'q-form' }) as HTMLFormElement;
 
@@ -1029,6 +1033,17 @@ window.__dev = {
     return out.join('\n');
   },
   focus: (id: string) => tabs.get(id)?.term.focus(),
+  readings: (id: string, y: number) => { const t = tabs.get(id); return t ? readingsForRow(t.term, y).map((r) => r.text) : null; },
+  /** Links on every row of a tab's buffer that has any: [{row, text, range}] */
+  links: async (id: string) => {
+    const t = tabs.get(id); if (!t) return null;
+    const out: unknown[] = [];
+    for (let y = 1; y <= t.term.buffer.active.length; y++) {
+      const ls = await new Promise<import('@xterm/xterm').ILink[] | undefined>((r) => linksForRow(t.term, ide, () => t.cwd, logSent, y, r));
+      for (const l of ls ?? []) out.push({ row: y, text: l.text, range: l.range });
+    }
+    return out;
+  },
   cellAttrs: (id: string, text: string) => {
     const t = tabs.get(id); if (!t) return null;
     const b = t.term.buffer.active;
