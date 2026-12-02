@@ -6,6 +6,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { fromGitBash } from '../core/links';
 import { post } from './postman';
+import { autoNameFolder, firstPrompt, suggestName } from './autoName';
 import { FleetWatcher, defaultWatcherOptions, type Snapshot } from '../core/fleetWatcher';
 import { PtyHost, type HostedTab } from './ptyHost';
 import { PidChecker } from './procs';
@@ -285,6 +286,15 @@ app.whenReady().then(async () => {
     setName(watcher.opts.fleetDir, sessionId, name, watcher.get(sessionId)?.customTitle ?? null);
     watcher.rescan();
     return true;
+  });
+  // Auto-name: a Haiku suggestion from the session's transcript (the session is not touched).
+  ipcMain.handle('session:suggestName', async (_e, sessionId: string) => {
+    const st = watcher.get(sessionId);
+    const view = lastSnapshot?.sessions.find((s) => s.sessionId === sessionId);
+    if (!st || !view) return { ok: false, name: '', detail: 'no transcript yet: send it a first message' };
+    return suggestName(app.getPath('userData'), {
+      folder: autoNameFolder(st.cwd), title: st.aiTitle ?? st.customTitle, first: firstPrompt(view.file), latest: st.lastPrompt, reply: st.lastAssistantText,
+    });
   });
   ipcMain.handle('order:set', (_e, order: string[]) => { writeOrder(watcher.opts.fleetDir, order, watcher.opts.orderFile); return true; });
   ipcMain.handle('session:tags', (_e, sessionId: string, tags: string[]) => { const t = setTags(watcher.opts.fleetDir, sessionId, tags); watcher.rescan(); return t; });

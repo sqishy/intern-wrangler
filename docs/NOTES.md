@@ -460,3 +460,13 @@ and the most recently active of them are kept). Checked on his machine (read-onl
   name yourself when the task is clear and again when it changes. Live: a test session called it mid-turn ("Rename tool test"); the
   name showed at once and was synced (custom-title written) after its turn ended.
 - Sessions started before the build keep the old tool list (each session's MCP server is started with it).
+
+## Auto-name (checked live 2026-12-02)
+
+- Right-click a tab or Status row → "Auto-name": the main process takes the session's folder, Claude Code's title, the first request
+  (from the head of the transcript), the latest request and the latest reply, and asks Haiku once: `claude -p --model haiku --tools ""
+  --strict-mcp-config --no-session-persistence --settings {"disableAllHooks":true}` in the postman folder, prompt on stdin, env from
+  `subscriptionEnv()` (no ANTHROPIC_API_KEY: his subscription). Nothing is saved (no transcript) and the session is not touched. The
+  rename box opens with the suggestion selected: Enter takes it, Esc keeps the old name. Live: "Rename tool test" got "Fleet rename
+  tool test" in about 10 s.
+- A session with no transcript yet (no first message) cannot be auto-named; the Sent list says so.

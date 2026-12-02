@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld('ide', {
   openPath: (abs: string) => ipcRenderer.invoke('path:open', abs),
   openUrl: (url: string) => ipcRenderer.invoke('url:open', url),
   postMessage: (to: string, text: string) => ipcRenderer.invoke('msg:post', to, text),
+  suggestName: (sessionId: string) => ipcRenderer.invoke('session:suggestName', sessionId),
   setOrder: (order: string[]) => ipcRenderer.invoke('order:set', order),
   setTags: (sessionId: string, tags: string[]) => ipcRenderer.invoke('session:tags', sessionId, tags),
   rename: (sessionId: string, name: string) => ipcRenderer.invoke('session:rename', sessionId, name),

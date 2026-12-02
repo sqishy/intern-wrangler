@@ -42,6 +42,7 @@ interface IdeApi extends LinkApi {
   postMessage(to: string, text: string): Promise<{ ok: boolean; detail: string }>;
   setTags(sessionId: string, tags: string[]): Promise<string[]>;
   setOrder(order: string[]): Promise<boolean>;
+  suggestName(sessionId: string): Promise<{ ok: boolean; name: string; detail: string }>;
 }
 declare global { interface Window { ide: IdeApi; __dev: unknown } }
 const ide = window.ide;
@@ -518,7 +519,7 @@ function editTags(sessionId: string, name: string, x: number, y: number): void {
 // list it sits in is not redrawn (a redraw would take the focus away).
 let renaming: { sessionId: string; where: 'tab' | 'row' } | null = null;
 
-function startRename(sessionId: string, where: 'tab' | 'row', current: string): void {
+function startRename(sessionId: string, where: 'tab' | 'row', current: string, suggested?: string): void {
   renaming = null;
   render();
   const host = where === 'tab'
@@ -528,7 +529,7 @@ function startRename(sessionId: string, where: 'tab' | 'row', current: string): 
   renaming = { sessionId, where };
   const input = h('input', { type: 'text', class: 'rename-input', maxlength: '80', spellcheck: 'false',
     'aria-label': "New name: Enter saves, Esc cancels; empty goes back to Claude Code's title" }) as HTMLInputElement;
-  input.value = current;
+  input.value = suggested ?? current;
   let done = false;
   const finish = (save: boolean) => {
     if (done) return;
@@ -552,6 +553,21 @@ function startRename(sessionId: string, where: 'tab' | 'row', current: string): 
   } else host.replaceChildren(input);
   input.focus();
   input.select();
+}
+
+/**
+ * Auto-name: the app asks Haiku for a short name from the session's transcript (one `claude -p` call billed to his subscription;
+ * the session is not touched), then opens the rename box with the suggestion filled in for him to accept (Enter) or edit.
+ */
+const naming = new Set<string>();
+async function autoName(sessionId: string, where: 'tab' | 'row', current: string): Promise<void> {
+  if (naming.has(sessionId)) return;
+  naming.add(sessionId);
+  logSent(`Asking for a name for ${current}…`);
+  const r = await ide.suggestName(sessionId);
+  naming.delete(sessionId);
+  if (!r.ok) { logSent(`No name suggested for ${current}: ${r.detail}`); return; }
+  startRename(sessionId, where, current, r.name);
 }
 
 /** A small right-click menu (plain DOM, so it ports as is). */
@@ -715,7 +731,7 @@ function render(): void {
     const open = () => (r.hosted ? select({ kind: 'tab', id: r.hosted.id }) : select({ kind: 'external', sessionId: r.key }));
     el.onclick = open;
     // Renaming is right-click only (his rule, 2026-12-02: no double-click).
-    el.oncontextmenu = (e) => { e.preventDefault(); showMenu(e.clientX, e.clientY, [['Rename', () => startRename(r.key, 'row', r.name)], ['Tags…', () => editTags(r.key, r.name, e.clientX, e.clientY)]]); };
+    el.oncontextmenu = (e) => { e.preventDefault(); showMenu(e.clientX, e.clientY, [['Rename', () => startRename(r.key, 'row', r.name)], ['Auto-name', () => autoName(r.key, 'row', r.name)], ['Tags…', () => editTags(r.key, r.name, e.clientX, e.clientY)]]); };
     el.onkeydown = (e) => {
       if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); moveByKey(r.key, e.key === 'ArrowUp' ? -1 : 1); return; }
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
@@ -766,7 +782,7 @@ function render(): void {
     const b = h('button', { type: 'button', role: 'tab', class: 'tab' + (sel ? ' sel' : ''), 'aria-selected': String(sel), 'aria-label': `${name}, ${st.label.toLowerCase()}`, title: `${tip}\nRight-click to rename`, 'data-sid': t.sessionId },
       dot(st.color), h('span', { class: 'tab-name' }, name), r?.status === 'you' ? h('span', { class: 'q', 'aria-hidden': 'true' }, '?') : null, x);
     b.onclick = () => select({ kind: 'tab', id: t.id });
-    b.oncontextmenu = (e) => { e.preventDefault(); showMenu(e.clientX, e.clientY, [['Rename', () => startRename(t.sessionId, 'tab', name)], ['Tags…', () => editTags(t.sessionId, name, e.clientX, e.clientY)]]); };
+    b.oncontextmenu = (e) => { e.preventDefault(); showMenu(e.clientX, e.clientY, [['Rename', () => startRename(t.sessionId, 'tab', name)], ['Auto-name', () => autoName(t.sessionId, 'tab', name)], ['Tags…', () => editTags(t.sessionId, name, e.clientX, e.clientY)]]); };
     return b;
   }));
   stripAfterRender(strip);
