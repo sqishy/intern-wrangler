@@ -265,9 +265,12 @@ export function applyHookEvent(s: SessionState, e: HookEvent): void {
         });
         s.backgroundTasks = running.length;
         // A teammate stays "running" while it sits idle waiting for messages, so agents are judged by their transcripts instead.
+        // The monitor Claude Code arms by itself on publishing an artifact ("live updates for artifact ...") runs for good and is
+        // no work either (Solcruz builder showed "Subagents working" for it, 2026-12-02).
         s.backgroundOther = running.filter((t) => {
-          const ty = t && typeof t === 'object' ? (t as { type?: unknown }).type : undefined;
-          return !(typeof ty === 'string' && /agent|teammate/i.test(ty));
+          const o = t && typeof t === 'object' ? (t as { type?: unknown; description?: unknown }) : {};
+          if (typeof o.type === 'string' && /agent|teammate/i.test(o.type)) return false;
+          return !(o.type === 'monitor' && typeof o.description === 'string' && /^live updates for artifact|auto-armed on publish/i.test(o.description));
         }).length;
       }
       // Stop carries the final message: no need to wait for the transcript line.

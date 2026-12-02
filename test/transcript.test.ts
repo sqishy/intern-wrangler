@@ -251,6 +251,14 @@ describe('background tasks', () => {
     applyHookEvent(s, { ts: T0 + 5000, event: 'Stop', session_id: 'S', background_tasks: [] });
     expect(s.backgroundTasks).toBe(0);
   });
+  it('does not count the monitor armed on publishing an artifact as work', () => {
+    const s = newSession('S');
+    applyHookEvent(s, { ts: T0, event: 'Stop', session_id: 'S', background_tasks: [
+      { id: 'm1', type: 'monitor', status: 'running', description: 'live updates for artifact https://claude.ai/artifact/x (auto-armed on publish)' },
+      { id: 'm2', type: 'monitor', status: 'running', description: 'wait for the build' },
+    ] });
+    expect(s.backgroundOther).toBe(1);
+  });
 });
 
 describe('running or not', () => {
