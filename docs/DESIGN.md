@@ -6,7 +6,7 @@ Two top-level tabs.
 
 **Workspace:** Status column | session terminal (tabs like IntelliJ's, one per session, status dot + "?" badge)
 | question pane (resizable, terminal-like, shows one question with its run-up) | "Waiting on you" list.
-- Status states: Working, Waiting on you, Waiting on something else, Blocked, Stalled, Finished.
+- Status states: Working, Waiting on you, Subagents working (blue: its own turn ended, subagents or background tasks still run), Waiting on something else (teal), Blocked, Stalled, Finished.
 - Each Status row shows the context used after the state (user, 2026-12-02): "kitbash" / "Waiting on you (22%)".
   From the latest assistant usage in the transcript ÷ the model's context window; amber from 70%, red from 85%.
 - The header shows account-wide usage (user, 2026-12-02): "Week 80% used · resets Saturday 12pm" and the 5-hour figure.

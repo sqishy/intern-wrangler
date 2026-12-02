@@ -268,3 +268,16 @@ describe('running or not', () => {
     expect(isRunning({ liveness: 'dead' }, null)).toBe(false);
   });
 });
+
+describe('subagents', () => {
+  it('reads a subagent transcript tail', async () => {
+    const { subagentWorking } = await import('../src/core/subagents');
+    const a = (stop: string | null) => JSON.stringify({ parentUuid: 'p', isSidechain: true, type: 'assistant', message: { stop_reason: stop, content: [] } });
+    const u = JSON.stringify({ parentUuid: 'p', isSidechain: true, type: 'user', message: { content: [{ type: 'tool_result' }] } });
+    expect(subagentWorking([u, a('end_turn')])).toBe(false);
+    expect(subagentWorking([a('end_turn'), u])).toBe(true); // a message or tool result just came in
+    expect(subagentWorking([u, a('tool_use'), '{"type":"attachment"}'])).toBe(true);
+    expect(subagentWorking([u, a(null)])).toBe(true); // still streaming
+    expect(subagentWorking(['{"type":"mode"}'])).toBe(null);
+  });
+});

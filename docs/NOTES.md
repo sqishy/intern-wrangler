@@ -355,3 +355,17 @@ and the most recently active of them are kept). Checked on his machine (read-onl
   checked there). Checked on one of his real questions (a `.blend` path).
 - Dev checks: `__dev.links(tab)` lists every link in a tab's buffer, `__dev.readings(tab, row)` shows the joined text of a row.
   Clicking was not tried live (it would open his programs over his work); `path:open` on a missing file returns "not found".
+
+## "Subagents working" (checked live 2026-12-02, read-only on his sessions)
+
+- Blue status for a session whose own turn has ended (no question for him, not waiting) while helpers still run; "Waiting on
+  something else" moved to teal `#2a9d8f` (clearly darker than the blue `#6aa8f0`), also in the Queue tab.
+- **Count** = subagent transcripts that are working + non-agent background tasks running at the last Stop. Agents are judged by their
+  transcripts, not by the Stop hook's `background_tasks`: an in-process teammate is listed there as `{type: "teammate", status:
+  "running"}` for as long as it exists, also while it sits idle waiting for messages. A subagent transcript
+  (`<session>/subagents/agent-*.jsonl`, with a `.meta.json` naming it) is working when its last conversation line is a user line (a
+  message or tool result just came in) or an assistant line that did not end its turn (`tool_use`, or null while streaming); done after
+  `end_turn`. Silent for 30 min = not counted. `src/core/subagents.ts` (tail read cached by size and mtime).
+- Live: the lead session (8d6ade37) showed "Subagents working (1)" while this builder worked, and its earlier builder (idle since
+  13:05, last line `end_turn`) was not counted. Subagent transcript changes trigger a fresh snapshot at most every 2 s.
+- The host-update gate is unchanged (it still treats any running background task or a subagent transcript written in the last 90 s as busy).

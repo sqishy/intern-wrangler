@@ -11,6 +11,7 @@ import {
 } from './transcript';
 import { clearName, listLocks, listNames, listTickets, listWaits, type LockFile, type NameFile, type TicketFile, type WaitFile } from '../fleet/store';
 import { accountForUnknown } from './liveness';
+import { countWorkingSubagents } from './subagents';
 import { buildQueue, type Chain, type QSession, type ResourceView } from './queue';
 import { accountLimits, levelFor, parseStatusSnapshot, pickContext, type ContextUse, type Level, type LimitView, type StatusSnapshot } from './usage';
 
@@ -55,8 +56,13 @@ export interface SessionView {
   cwd: string | null;
   title: string | null; // his name from the app if he gave one, else Claude Code's (custom title > agent name > AI title)
   claudeTitle: string | null; // Claude Code's own title
-  /** Status, plus 'other' (waiting on an agent / resource / job) and 'blocked' (its line ends at the user, a stall or a loop). */
-  status: Status | 'other' | 'blocked';
+  /**
+   * Status, plus 'other' (waiting on an agent / resource / job), 'blocked' (its line ends at the user, a stall or a loop) and
+   * 'subagents' (its own turn has ended but subagents or background tasks still run).
+   */
+  status: Status | 'other' | 'blocked' | 'subagents';
+  /** Subagents working plus non-agent background tasks running, for a session between turns (0 otherwise). */
+  subagents: number;
   waitsOn: WaitFile['on'] | null;
   lastActivity: number;
   phaseSince: number;
@@ -120,7 +126,9 @@ export class FleetWatcher extends EventEmitter {
       this.fsWatcher = fs.watch(this.opts.projectsDir, { recursive: true }, (_ev, name) => {
         if (!name) return;
         const rel = name.toString();
-        if (!rel.endsWith('.jsonl') || rel.includes('subagents')) return;
+        if (!rel.endsWith('.jsonl')) return;
+        // A subagent's transcript: only the parent's "Subagents working" can change; look again at most every 2 s.
+        if (rel.includes('subagents')) { this.scheduleSubagents(); return; }
         this.dirty.add(path.join(this.opts.projectsDir, rel));
         this.schedule();
       });
@@ -137,6 +145,7 @@ export class FleetWatcher extends EventEmitter {
     this.statusWatcher?.close();
     this.stateWatcher?.close();
     if (this.timer) clearTimeout(this.timer);
+    if (this.subagentTimer) clearTimeout(this.subagentTimer);
     if (this.rescanTimer) clearInterval(this.rescanTimer);
   }
 
@@ -198,6 +207,12 @@ export class FleetWatcher extends EventEmitter {
       this.statusMtimes.set(n, mtime);
       this.statusSnaps.set(s.session_id, s);
     }
+  }
+
+  private subagentTimer: NodeJS.Timeout | null = null;
+  private scheduleSubagents(): void {
+    if (this.subagentTimer) return;
+    this.subagentTimer = setTimeout(() => { this.subagentTimer = null; this.flush(); }, 2000);
   }
 
   private schedule(): void {
@@ -328,9 +343,13 @@ export class FleetWatcher extends EventEmitter {
       const asked = openAgent.get(s.sessionId) ?? [];
       const wait = waitOf.get(s.sessionId) ?? null;
       // Between turns: an open question from `ask` waits on the user; a wait_for / lock line waits on something else.
+      let subagents = 0;
       if (s.phase === 'idle' && !s.ended && !s.permission) {
         if (asked.length) status = 'you';
         else if (wait) status = 'other';
+        // Its own turn is over but its helpers still work: not Finished yet (a question for the user still comes first).
+        subagents = countWorkingSubagents(file, now) + s.backgroundOther;
+        if (subagents > 0 && (status === 'finished' || status === 'stalled')) status = 'subagents';
       }
       const context = pickContext(this.statusSnaps.get(s.sessionId), s.contextTokens, s.model, s.contextAt);
       sessions.push({
@@ -339,7 +358,7 @@ export class FleetWatcher extends EventEmitter {
         cwd: s.cwd, title: nameOf.get(s.sessionId)?.name ?? s.title, claudeTitle: s.title, status, waitsOn: wait?.on ?? null, lastActivity: s.lastActivity, phaseSince: s.phaseSince,
         currentTool: s.currentTool, lastAssistantText: s.lastAssistantText, lastPrompt: s.lastPrompt,
         model: s.model, contextTokens: s.contextTokens, context, contextLevel: levelFor(context?.pct), interrupted: s.interrupted,
-        midTurn: !s.ended && (s.phase === 'working' || !!s.permission), backgroundTasks: s.backgroundTasks,
+        midTurn: !s.ended && (s.phase === 'working' || !!s.permission), backgroundTasks: s.backgroundTasks, subagents,
         liveness, pid: s.pid,
       });
       // Tickets: the agent's own (from ask) win; otherwise the one derived from the transcript, unless he closed it.
@@ -378,7 +397,7 @@ export class FleetWatcher extends EventEmitter {
     const snap = this.snapshot(now);
     // Skip identical snapshots (ignoring time) so the renderer only redraws on change; a forced publish
     // still goes out so "since" labels and the stalled clock move.
-    const key = JSON.stringify(snap.sessions.map((s) => [s.sessionId, s.status, s.liveness, s.lastActivity, s.title, s.currentTool, s.context?.tokens, s.context?.pct])) +
+    const key = JSON.stringify(snap.sessions.map((s) => [s.sessionId, s.status, s.subagents, s.liveness, s.lastActivity, s.title, s.currentTool, s.context?.tokens, s.context?.pct])) +
       JSON.stringify(snap.tickets.map((t) => [t.key, t.kind, t.since])) + JSON.stringify(snap.limits) + JSON.stringify(snap.names) +
       JSON.stringify(snap.chains.map((c) => [c.from, c.verdict, c.steps.length])) + JSON.stringify(snap.resources.map((r) => [r.key, r.holderId, r.queue.length, r.stuck]));
     if (!force && key === this.lastSnapshotKey) return;

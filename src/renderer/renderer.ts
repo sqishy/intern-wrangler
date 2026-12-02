@@ -48,11 +48,13 @@ const STATES: Record<string, { label: string; color: string }> = {
   finished: { label: 'Finished', color: '#a3a8b0' },
   ended: { label: 'Ended', color: '#5f646c' },
   starting: { label: 'Starting', color: '#8ab4f8' },
-  other: { label: 'Waiting on something else', color: '#6aa8f0' },
+  // Teal, clearly darker than the blue of Subagents working (his ask, 2026-12-02).
+  other: { label: 'Waiting on something else', color: '#2a9d8f' },
+  subagents: { label: 'Subagents working', color: '#6aa8f0' },
   blocked: { label: 'Blocked', color: '#e06c9f' },
   exited: { label: 'Exited', color: '#5f646c' },
 };
-const SUMMARY_ORDER = ['you', 'working', 'other', 'blocked', 'stalled', 'finished'];
+const SUMMARY_ORDER = ['you', 'working', 'subagents', 'other', 'blocked', 'stalled', 'finished'];
 const KIND_LABEL: Record<string, string> = { decision: 'Decision', permission: 'Permission', review: 'Review' };
 
 // ---------- state ----------
@@ -515,7 +517,7 @@ function render(): void {
     const sel = (selected?.kind === 'tab' && r.hosted?.id === selected.id) || (selected?.kind === 'external' && selected.sessionId === r.key);
     const name = h('span', { class: 'row-name', title: r.view?.cwd ?? r.hosted?.cwd ?? '' }, r.name);
     const tag = r.hosted ? null : h('span', { class: 'row-tag', title: 'Started outside the app: read-only' }, 'read-only');
-    const label = h('span', { class: 'row-label' }, st.label);
+    const label = h('span', { class: 'row-label' }, r.status === 'subagents' && r.view ? `${st.label} (${r.view.subagents})` : st.label);
     label.style.color = st.color;
     const c = r.view?.context;
     if (c) {
@@ -885,7 +887,7 @@ function renderQueue(now: number): void {
   const held = snap.resources.filter((r) => r.holderId).length;
   const sum = h('div', { class: 'q-sum' },
     ...[[String(blockedN), 'blocked', '#e06c9f'], [String(snap.chains.length - blockedN), 'waiting and moving', '#4ec98a'],
-      [`${held} of ${snap.resources.length}`, 'resources in use', '#6aa8f0']].map(([n, l, c]) => {
+      [`${held} of ${snap.resources.length}`, 'resources in use', '#2a9d8f']].map(([n, l, c]) => {
       const s = h('strong', {}, n); s.style.color = c;
       return h('div', {}, s, h('span', {}, l));
     }));
@@ -905,7 +907,7 @@ function renderQueue(now: number): void {
         const s = snap.sessions.find((x) => x.sessionId === st.id);
         const meta = STATES[s?.status ?? st.status] ?? STATES.finished;
         box.append(chip(s ? displayName(s) : st.name, meta.color, meta.label));
-      } else if (st.kind === 'job') box.append(chip(st.what, '#6aa8f0', 'background job'));
+      } else if (st.kind === 'job') box.append(chip(st.what, '#2a9d8f', 'background job'));
       else box.append(chip(st.name, '#9ba1aa', 'not found'));
     }
     const end = h('span', { class: 'end' }, h('span', { class: 'muted', style: 'font-size:12px' }, `waiting ${ago(c.since, now)}`));
@@ -943,7 +945,7 @@ function renderQueue(now: number): void {
     if (!r.queue.length) line.append(h('span', { class: 'muted', style: 'font-size:13px' }, 'No one waiting'));
     for (const w of r.queue) {
       const s = snap.sessions.find((x) => x.sessionId === w.id);
-      line.append(h('div', { class: 'line' }, h('span', { class: 'pos' }, `${w.pos}.`), dot(STATES[s?.status ?? 'other']?.color ?? '#6aa8f0'),
+      line.append(h('div', { class: 'line' }, h('span', { class: 'pos' }, `${w.pos}.`), dot(STATES[s?.status ?? 'other']?.color ?? '#2a9d8f'),
         h('span', { class: 'mono' }, nameFor(w.id, w.name)), h('span', { style: 'color:#aeb3bb' }, w.wants),
         h('span', { class: 'muted', style: 'margin-left:auto;font-size:12px' }, ago(w.since, now))));
     }

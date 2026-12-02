@@ -29,6 +29,8 @@ export interface SessionState {
   contextTokens: number | null; // prompt size of the newest assistant message (input + cache read + cache write)
   contextAt: number; // when contextTokens was last set
   backgroundTasks: number;
+  /** Running background tasks at the last Stop that are not agents (shells, monitors); agents are read from their transcripts. */
+  backgroundOther: number;
   pid: number | null; // the claude process, from the hooks
   pidStarted: number | null;
   pidAt: number; // time of the event that told us // background shells / agents still running at the last Stop (from the hook's background_tasks)
@@ -47,7 +49,7 @@ export function newSession(sessionId: string): SessionState {
   return {
     sessionId, cwd: null, title: null, aiTitle: null, customTitle: null, agentName: null,
     lastActivity: 0, lastLineAt: 0, phase: 'idle', phaseSince: 0, currentTool: null, currentToolInput: null, lastAssistantText: null,
-    lastPrompt: null, endedInQuestion: false, interrupted: false, permission: null, ended: false, endedAt: 0, model: null, contextTokens: null, contextAt: 0, backgroundTasks: 0, pid: null, pidStarted: null, pidAt: 0, steps: [],
+    lastPrompt: null, endedInQuestion: false, interrupted: false, permission: null, ended: false, endedAt: 0, model: null, contextTokens: null, contextAt: 0, backgroundTasks: 0, backgroundOther: 0, pid: null, pidStarted: null, pidAt: 0, steps: [],
   };
 }
 
@@ -248,9 +250,15 @@ export function applyHookEvent(s: SessionState, e: HookEvent): void {
       s.permission = null;
       // Entries look like {id, type: "shell", status: "running", description, command}; count the ones still running.
       if (Array.isArray(e.background_tasks)) {
-        s.backgroundTasks = e.background_tasks.filter((t) => {
+        const running = e.background_tasks.filter((t) => {
           const st = t && typeof t === 'object' ? (t as { status?: unknown }).status : undefined;
           return typeof st !== 'string' || st === 'running' || st === 'pending';
+        });
+        s.backgroundTasks = running.length;
+        // A teammate stays "running" while it sits idle waiting for messages, so agents are judged by their transcripts instead.
+        s.backgroundOther = running.filter((t) => {
+          const ty = t && typeof t === 'object' ? (t as { type?: unknown }).type : undefined;
+          return !(typeof ty === 'string' && /agent|teammate/i.test(ty));
         }).length;
       }
       // Stop carries the final message: no need to wait for the transcript line.
