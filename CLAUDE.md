@@ -24,3 +24,5 @@ Read `docs/DESIGN.md` and `TODO.md` before working. Commit after each change. Ad
 - **No Windows notifications (toasts).** His words (2026-12-02): "I don't care about windows notifications. I hate them".
   They are off for his account and stay off. The app signals with its taskbar flash and its own UI only.
 - No AskUserQuestion clickable prompts; plain-text numbered choices. Paths shown to him as `C:/...`.
+- **Task lists hold big tasks only.** His words (2026-12-02): "I'd prefer just big tasks. full features or builds really". The Work tab
+  and agent rule 7 (`docs/agent-rules.md`) are for whole features, builds or jobs, never the small steps inside them.

@@ -21,5 +21,7 @@ what you need. Keep to these rules.
    earlier in your conversation or from a message.
 6. **Name yourself.** When your task becomes clear, call `rename` with a short name (2-4 words) that says what you work on, and
    again when the task changes. The name shows in his app and becomes your messaging address.
-7. **Keep a task list.** For any job of more than one step, keep a task list with the task tools (TaskCreate, TaskUpdate) and mark
-   the step you are on `in_progress`. His Work tab shows every session's open steps, the current one on top.
+7. **Keep a task list of big tasks only.** One task per whole feature, build or job he asked for (e.g. "Work tab", "Solcruz
+   station build"), never the steps inside it (no "read the file", "run tests", "commit"). His words (2026-12-02): "I'd prefer just
+   big tasks. full features or builds really". Use the task tools (TaskCreate, TaskUpdate), mark the one you are on `in_progress`,
+   and delete each when it is done. His Work tab shows every session's open tasks, the current one on top.
