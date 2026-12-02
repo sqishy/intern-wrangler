@@ -14,6 +14,18 @@ export const POSTMAN_NAME = 'agent-ide-postman';
 
 export interface PostResult { ok: boolean; detail: string }
 
+/**
+ * The env for the app's own `claude -p` helpers (postman, auto-name): billed to his subscription. With ANTHROPIC_API_KEY in the env a
+ * print-mode claude uses the key (checked 2026-12-02 with --output-format stream-json: init `apiKeySource: "ANTHROPIC_API_KEY"`;
+ * without it `apiKeySource: "none"`, the claude.ai login). Interactive sessions are different: he rejected the key once in Claude
+ * Code (`customApiKeyResponses.rejected` in ~/.claude.json), so hosted tabs use his subscription with the key left in their env.
+ */
+export function subscriptionEnv(): Record<string, string> {
+  const env = childEnv(process.env);
+  for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX']) delete env[k];
+  return env;
+}
+
 /** Where the postman runs (its transcripts land under ~/.claude/projects/<this folder's slug>). */
 export function postmanDir(userData: string): string { return path.join(userData, POSTMAN_NAME); }
 
@@ -52,7 +64,7 @@ export function post(userData: string, to: string, text: string, timeoutMs = 120
   const args = ['-p', '--model', 'haiku', '--name', POSTMAN_NAME, '--session-id', sessionId,
     '--allowedTools', 'SendMessage,ToolSearch', '--settings', JSON.stringify({ disableAllHooks: true })];
   return new Promise((resolve) => {
-    const child = spawn(findOnPath('claude'), args, { cwd, env: childEnv(process.env), windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(findOnPath('claude'), args, { cwd, env: subscriptionEnv(), windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '';
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { out += d; });
