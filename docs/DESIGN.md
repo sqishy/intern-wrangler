@@ -7,6 +7,8 @@ Two top-level tabs.
 **Workspace:** Status column | session terminal (tabs like IntelliJ's, one per session, status dot + "?" badge)
 | question pane (resizable, terminal-like, shows one question with its run-up) | "Waiting on you" list.
 - Status states: Working, Waiting on you, Waiting on something else, Blocked, Stalled, Finished.
+- Each Status row shows the context used after the state (user, 2026-12-02): "kitbash" / "Waiting on you (22%)".
+  From the latest assistant usage in the transcript ÷ the model's context window; amber from 70%, red from 85%.
 - Waiting on you: tickets (decision / permission / review), longest wait first. Clicking one opens it in the question pane.
 - Question pane: header (session, kind, waited, "show the whole session"), the agent's last steps and the question,
   option buttons, a text box, **Send** (left) and **Close** (right). Send types the message into the session.
