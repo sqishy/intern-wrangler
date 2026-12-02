@@ -28,6 +28,7 @@ export interface SessionState {
   model: string | null; // model of the newest real assistant message
   contextTokens: number | null; // prompt size of the newest assistant message (input + cache read + cache write)
   contextAt: number; // when contextTokens was last set
+  backgroundTasks: number; // background shells / agents still running at the last Stop (from the hook's background_tasks)
   steps: Step[]; // the last few things that happened (prompt, tool calls, text), oldest first, for the question pane's run-up
 }
 
@@ -43,7 +44,7 @@ export function newSession(sessionId: string): SessionState {
   return {
     sessionId, cwd: null, title: null, aiTitle: null, customTitle: null, agentName: null,
     lastActivity: 0, lastLineAt: 0, phase: 'idle', phaseSince: 0, currentTool: null, currentToolInput: null, lastAssistantText: null,
-    lastPrompt: null, endedInQuestion: false, interrupted: false, permission: null, ended: false, endedAt: 0, model: null, contextTokens: null, contextAt: 0, steps: [],
+    lastPrompt: null, endedInQuestion: false, interrupted: false, permission: null, ended: false, endedAt: 0, model: null, contextTokens: null, contextAt: 0, backgroundTasks: 0, steps: [],
   };
 }
 
@@ -209,6 +210,7 @@ export interface HookEvent {
   source?: string;
   reason?: string;
   last_assistant_message?: string; // Stop
+  background_tasks?: unknown[]; // Stop
 }
 
 const NEEDS_USER = new Set(['permission_prompt', 'elicitation_dialog', 'agent_needs_input']);
@@ -237,6 +239,7 @@ export function applyHookEvent(s: SessionState, e: HookEvent): void {
     }
     case 'Stop':
       s.permission = null;
+      if (Array.isArray(e.background_tasks)) s.backgroundTasks = e.background_tasks.length;
       // Stop carries the final message: no need to wait for the transcript line.
       if (typeof e.last_assistant_message === 'string' && e.last_assistant_message.trim()) {
         s.lastAssistantText = e.last_assistant_message.trim();

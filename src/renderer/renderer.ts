@@ -7,7 +7,7 @@ import type { Ticket } from '../core/transcript';
 import { formatContext, formatReset, type ContextUse, type Level } from '../core/usage';
 import { keysForItem, parseMenu } from '../core/promptMenu';
 
-interface HostedTab { id: string; sessionId: string; cwd: string; pid: number; alive: boolean }
+interface HostedTab { id: string; sessionId: string; cwd: string; pid: number; alive: boolean; exitCode: number | null; cols: number; rows: number }
 interface IdeApi {
   defaults(): Promise<{ cwd: string; renderer: string }>;
   pickFolder(): Promise<string | null>;
@@ -15,6 +15,12 @@ interface IdeApi {
   onSnapshot(cb: (s: Snapshot) => void): () => void;
   onOpenTicket(cb: (sessionId: string) => void): () => void;
   onLog(cb: (line: string) => void): () => void;
+  hostTabs(): Promise<HostedTab[]>;
+  replay(id: string): Promise<string>;
+  onHostTabs(cb: (tabs: HostedTab[]) => void): () => void;
+  onHostRestarted(cb: (lost: { sessionId: string; cwd: string }[]) => void): () => void;
+  onHostUpdate(cb: (u: { waitingFor: string[]; live: number } | null) => void): () => void;
+  updateHostNow(): Promise<boolean>;
   spawn(o: { cwd?: string; resume?: string; cols?: number; rows?: number; extraArgs?: string[] }): Promise<HostedTab>;
   write(id: string, data: string): void;
   send(id: string, text: string): Promise<boolean>;
@@ -164,9 +170,29 @@ ide.onExit((id, code) => {
 async function newTab(cwd: string | null, extraArgs: string[] = []): Promise<HostedTab> {
   const size = termSize();
   const tab = await ide.spawn({ cwd: cwd || defaults.cwd, ...size, extraArgs });
-  const t = createTerminal(tab, size);
+  const t = tabs.get(tab.id) ?? createTerminal(tab, size); // the host's tab list may have announced it first
   select({ kind: 'tab', id: t.id });
   return tab;
+}
+
+/**
+ * Show a session the host already runs (after the window opened or reloaded, or one the app resumed itself): a terminal at
+ * the size the host knows, filled with the host's scrollback, then fitted, which makes Claude Code redraw its screen.
+ */
+const attaching = new Set<string>();
+async function attachTab(tab: HostedTab): Promise<void> {
+  if (tabs.has(tab.id) || attaching.has(tab.id)) return;
+  attaching.add(tab.id);
+  try {
+    const t = createTerminal(tab, { cols: tab.cols || 120, rows: tab.rows || 36 });
+    t.alive = tab.alive;
+    const data = await ide.replay(tab.id);
+    t.term.write(data);
+    if (!tab.alive) t.term.write(`\r\n\x1b[90m[claude exited with code ${tab.exitCode ?? '?'}]\x1b[0m\r\n`);
+    if (!selected) select({ kind: 'tab', id: t.id }); else render();
+  } finally {
+    attaching.delete(tab.id);
+  }
 }
 
 function closeTab(id: string): void {
@@ -489,7 +515,7 @@ function screenChanged(id: string): void {
 async function resumeTab(sessionId: string, cwd: string | null): Promise<HostedTab> {
   const size = termSize();
   const tab = await ide.spawn({ cwd: cwd ?? defaults.cwd, resume: sessionId, ...size });
-  const t = createTerminal(tab, size);
+  const t = tabs.get(tab.id) ?? createTerminal(tab, size);
   select({ kind: 'tab', id: t.id });
   return tab;
 }
@@ -678,8 +704,8 @@ function renderQueue(now: number): void {
 }
 
 // ---------- resume the tabs that were open last time ----------
-async function offerPreviousTabs(): Promise<void> {
-  const prev = (await ide.previousTabs()).filter((p) => !tabBySession(p.sessionId));
+async function offerPreviousTabs(list?: { sessionId: string; cwd: string }[], why = 'open when the app last closed'): Promise<void> {
+  const prev = (list ?? await ide.previousTabs()).filter((p) => !tabBySession(p.sessionId) || !tabBySession(p.sessionId)!.alive);
   if (!prev.length) return;
   const banner = $('banner');
   const names = prev.map((p) => { const s = snap.sessions.find((x) => x.sessionId === p.sessionId); return s ? displayName(s) : shortPath(p.cwd); });
@@ -687,8 +713,21 @@ async function offerPreviousTabs(): Promise<void> {
   const no = h('button', { type: 'button' }, 'No thanks');
   yes.onclick = async () => { banner.hidden = true; for (const p of prev) await resumeTab(p.sessionId, p.cwd); };
   no.onclick = () => { banner.hidden = true; };
-  banner.replaceChildren(h('span', {}, `${prev.length === 1 ? 'A tab was' : `${prev.length} tabs were`} open when the app last closed: ${names.join(', ')}.`), yes, no);
+  banner.replaceChildren(h('span', {}, `${prev.length === 1 ? 'A session was' : `${prev.length} sessions were`} ${why}: ${names.join(', ')}.`), yes, no);
   banner.hidden = false;
+}
+
+// ---------- session host update ----------
+function renderHostUpdate(u: { waitingFor: string[]; live: number } | null): void {
+  const b = $('host-banner');
+  if (!u) { b.hidden = true; return; }
+  const now = h('button', { type: 'button' }, u.waitingFor.length ? `Update now (ends ${u.waitingFor.length} busy)` : 'Update now');
+  now.onclick = async () => { await ide.updateHostNow(); now.textContent = 'Updating...'; };
+  const msg = u.waitingFor.length
+    ? `Session host update waiting for ${u.waitingFor.length} session${u.waitingFor.length === 1 ? '' : 's'} to go idle: ${u.waitingFor.join(', ')}. Idle sessions are resumed after it.`
+    : `Session host update: applying now (all ${u.live} sessions idle).`;
+  b.replaceChildren(h('span', {}, msg), now);
+  b.hidden = false;
 }
 
 // ---------- wiring ----------
@@ -716,6 +755,16 @@ async function main(): Promise<void> {
   const first = await ide.fleet();
   if (first) snap = first;
   render();
+  // Sessions keep running in the session host while the window is closed or reloaded: show them again.
+  ide.onHostTabs((list) => {
+    for (const tab of list) {
+      const t = tabs.get(tab.id);
+      if (t) { if (t.alive !== tab.alive) { t.alive = tab.alive; render(); } } else void attachTab(tab);
+    }
+  });
+  ide.onHostRestarted((lost) => { void offerPreviousTabs(lost, 'ended because the session host stopped'); });
+  ide.onHostUpdate((u) => renderHostUpdate(u));
+  for (const tab of await ide.hostTabs()) await attachTab(tab);
   void offerPreviousTabs();
   setInterval(render, 15_000); // "since" labels; the stalled clock is moved by the watcher's rescan
 }

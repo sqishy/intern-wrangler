@@ -1,28 +1,28 @@
-// Hosted sessions: one `claude` per tab in a pseudo-terminal (node-pty / ConPTY). Output is batched before it is
-// sent to the renderer, so a fast stream costs one IPC message per frame, not one per chunk.
+// Hosted sessions, as the app sees them. The claude processes live in the session host (src/host/host.ts), a separate
+// detached process, so they survive the app closing, crashing or updating. This class starts / connects to the host and
+// forwards between it and the window.
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import * as pty from 'node-pty';
+import { HostClient, installHost, pruneHosts, startHost, type InstalledHost } from './hostClient';
+import type { TabInfo } from '../host/protocol';
 
-export interface HostedTab { id: string; sessionId: string; cwd: string; pid: number; alive: boolean; resumed: boolean }
-
-interface Entry { tab: HostedTab; proc: pty.IPty; pending: string; timer: NodeJS.Timeout | null; recent: string }
+export type HostedTab = TabInfo;
 
 export interface PtyHostOptions {
+  root: string; // the repo (out/host/host.js and node_modules/node-pty are copied from here)
   defaultCwd: string;
   hookSettings: string | null; // a settings file passed with --settings, or null
   send: (channel: string, ...args: unknown[]) => void;
   /** More claude arguments for one session (its fleet MCP config, the agent rules). */
   sessionArgs?: (sessionId: string) => string[];
-  /** Called whenever the set of live tabs changes (to remember them for the next start), except while quitting. */
+  /** Called whenever the set of live tabs changes (to remember them for a start after a crash or reboot). */
   onTabsChanged?: (tabs: HostedTab[]) => void;
-  /** Called when a tab's claude exits (also when the app quits). */
+  /** Called when a tab's claude exits. */
   onExit?: (tab: HostedTab) => void;
+  log?: (line: string) => void;
 }
 
-const FLUSH_MS = 8; // about one frame
-const RECENT_MAX = 256 * 1024; // raw output kept per tab (dev checks; later the question pane)
 const SUBMIT_DELAY_MS = 120; // pause between typing a message and pressing Enter
 
 export function findOnPath(exe: string): string {
@@ -39,7 +39,7 @@ export function findOnPath(exe: string): string {
 // Variables a Claude Code session sets for its own children. If the app was started from inside a session
 // (as in testing), passing them on makes the new claude think it is a child: it turns transcript saving off and
 // talks to the parent's message socket. Strip them so every hosted session is a top-level session.
-const SESSION_ENV = /^(CLAUDECODE|CLAUDE_PID|CLAUDE_EFFORT|AI_AGENT|CLAUDE_CODE_(CHILD_SESSION|SESSION_ID|MESSAGING_SOCKET|MESSAGING_TOKEN|CHILD_NOTES_DIR|SESSION_ATTENDED|SSE_PORT|ENTRYPOINT|EXECPATH))$/;
+const SESSION_ENV = /^(AGENT_IDE_HOST_PIPE|AGENT_IDE_HOST_HOME|CLAUDECODE|CLAUDE_PID|CLAUDE_EFFORT|AI_AGENT|CLAUDE_CODE_(CHILD_SESSION|SESSION_ID|MESSAGING_SOCKET|MESSAGING_TOKEN|CHILD_NOTES_DIR|SESSION_ATTENDED|SSE_PORT|ENTRYPOINT|EXECPATH))$/;
 
 export function childEnv(parent: NodeJS.ProcessEnv): Record<string, string> {
   const env: Record<string, string> = {};
@@ -51,14 +51,74 @@ export function childEnv(parent: NodeJS.ProcessEnv): Record<string, string> {
 }
 
 export class PtyHost {
-  private tabs = new Map<string, Entry>();
+  private client = new HostClient();
   private claude = findOnPath('claude');
-  private n = 0;
-  private quitting = false;
+  private node = findOnPath('node');
+  private installed: InstalledHost | null = null;
+  private forgetOnExit = new Set<string>();
+  private reconnecting = false;
 
-  constructor(private opts: PtyHostOptions) {}
+  constructor(private opts: PtyHostOptions) {
+    this.client.on('data', (id: string, data: string) => this.opts.send('pty:data', id, data));
+    this.client.on('exit', (id: string, code: number) => {
+      this.opts.send('pty:exit', id, code);
+      const t = this.client.tabs.find((x) => x.id === id);
+      if (t) this.opts.onExit?.({ ...t, alive: false });
+      if (this.forgetOnExit.delete(id)) this.client.forget(id);
+    });
+    this.client.on('tabs', (tabs: TabInfo[]) => {
+      this.opts.send('host:tabs', tabs);
+      this.opts.onTabsChanged?.(tabs.filter((t) => t.alive));
+    });
+    this.client.on('disconnected', () => { if (!this.reconnecting) void this.reconnect(); });
+  }
 
-  spawn(o: { cwd?: string; resume?: string; cols?: number; rows?: number; extraArgs?: string[] } = {}): HostedTab {
+  /** The host version this build would run (installed on first use). */
+  get wantedVersion(): string { return this.installed?.version ?? ''; }
+  /** The version of the host we are connected to. */
+  get runningVersion(): string { return this.client.version; }
+  get hostPid(): number { return this.client.pid; }
+
+  /**
+   * Connect to the running host, or start one. `fresh` is true when no host was running (first start, crash, reboot):
+   * then the tabs that were open last time are gone and can only be resumed.
+   */
+  async start(): Promise<{ fresh: boolean }> {
+    this.installed = installHost(this.opts.root);
+    if (await this.client.connect(0)) {
+      pruneHosts([this.installed.version, this.client.version]);
+      this.opts.log?.(`[host] connected to running host ${this.client.version} (pid ${this.client.pid}); ${this.client.tabs.filter((t) => t.alive).length} live sessions`);
+      return { fresh: false };
+    }
+    startHost(this.node, this.installed);
+    if (!(await this.client.connect(10_000))) throw new Error('the session host did not start');
+    pruneHosts([this.installed.version]);
+    this.opts.log?.(`[host] started host ${this.client.version} (pid ${this.client.pid})`);
+    return { fresh: true };
+  }
+
+  private async reconnect(): Promise<void> {
+    this.reconnecting = true;
+    const before = this.client.tabs;
+    this.opts.log?.('[host] connection lost; reconnecting');
+    for (;;) {
+      try {
+        const { fresh } = await this.start();
+        if (fresh) {
+          // The host itself went away (it crashed or was killed): its sessions ended with it.
+          for (const t of before) if (t.alive) this.opts.send('pty:exit', t.id, -1);
+          this.opts.send('host:restarted', before.filter((t) => t.alive).map((t) => ({ sessionId: t.sessionId, cwd: t.cwd })));
+        }
+        break;
+      } catch (e) {
+        this.opts.log?.(`[host] could not reconnect: ${e}`);
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+    }
+    this.reconnecting = false;
+  }
+
+  async spawn(o: { cwd?: string; resume?: string; cols?: number; rows?: number; extraArgs?: string[] } = {}): Promise<HostedTab> {
     const cwd = o.cwd && fs.existsSync(o.cwd) ? o.cwd : this.opts.defaultCwd;
     fs.mkdirSync(cwd, { recursive: true });
     const sessionId = o.resume ?? randomUUID();
@@ -66,52 +126,17 @@ export class PtyHost {
     if (this.opts.hookSettings) args.push('--settings', this.opts.hookSettings);
     if (this.opts.sessionArgs) args.push(...this.opts.sessionArgs(sessionId));
     if (o.extraArgs?.length) args.push(...o.extraArgs);
-    const env = childEnv(process.env);
-    const proc = pty.spawn(this.claude, args, { name: 'xterm-256color', cols: o.cols ?? 120, rows: o.rows ?? 36, cwd, env, useConpty: true });
-    const id = `t${++this.n}`;
-    const tab: HostedTab = { id, sessionId, cwd, pid: proc.pid, alive: true, resumed: !!o.resume };
-    const e: Entry = { tab, proc, pending: '', timer: null, recent: '' };
-    this.tabs.set(id, e);
-    proc.onData((d) => {
-      e.pending += d;
-      e.recent = (e.recent + d).slice(-RECENT_MAX);
-      if (!e.timer) e.timer = setTimeout(() => this.flush(e), FLUSH_MS);
-    });
-    proc.onExit(({ exitCode }) => {
-      this.flush(e);
-      tab.alive = false;
-      this.opts.send('pty:exit', id, exitCode);
-      this.opts.onExit?.(tab);
-      this.changed();
-    });
-    this.changed();
-    return tab;
+    return this.client.spawn({ file: this.claude, args, cwd, env: childEnv(process.env), cols: o.cols ?? 120, rows: o.rows ?? 36, sessionId, resumed: !!o.resume });
   }
 
-  private flush(e: Entry): void {
-    if (e.timer) { clearTimeout(e.timer); e.timer = null; }
-    if (!e.pending) return;
-    this.opts.send('pty:data', e.tab.id, e.pending);
-    e.pending = '';
-  }
+  write(id: string, data: string): void { this.client.write(id, data); }
+  resize(id: string, cols: number, rows: number): void { if (cols > 0 && rows > 0) this.client.resize(id, cols, rows); }
 
-  write(id: string, data: string): void { const e = this.tabs.get(id); if (e?.tab.alive) e.proc.write(data); }
-  resize(id: string, cols: number, rows: number): void {
-    const e = this.tabs.get(id);
-    if (e?.tab.alive && cols > 0 && rows > 0) { try { e.proc.resize(cols, rows); } catch { /* exited */ } }
-  }
+  /** Close a tab: end its session (or drop it if it already ended). */
   kill(id: string): void {
-    const e = this.tabs.get(id);
-    if (!e) return;
-    if (e.tab.alive) { try { e.proc.kill(); } catch { /* gone */ } }
-    this.tabs.delete(id);
-    this.changed();
+    const t = this.client.tabs.find((x) => x.id === id);
+    if (t?.alive) { this.forgetOnExit.add(id); this.client.kill(id); } else this.client.forget(id);
   }
-  /** On quit: end every session but keep the remembered list, so the next start can offer to resume them. */
-  killAll(): void { this.quitting = true; for (const id of [...this.tabs.keys()]) this.kill(id); }
-  private changed(): void { if (!this.quitting) this.opts.onTabsChanged?.(this.list().filter((t) => t.alive)); }
-  list(): HostedTab[] { return [...this.tabs.values()].map((e) => e.tab); }
-  recent(id: string): string { return this.tabs.get(id)?.recent ?? ''; }
 
   /**
    * Type a message into the session and press Enter, as the user would. Multi-line text goes in as a bracketed paste (so its
@@ -119,11 +144,32 @@ export class PtyHost {
    * paste and adds a newline instead of submitting.
    */
   send(id: string, text: string): boolean {
-    const e = this.tabs.get(id);
-    if (!e?.tab.alive) return false;
+    const t = this.client.tabs.find((x) => x.id === id);
+    if (!t?.alive) return false;
     const body = text.replace(/\r\n?/g, '\n');
-    e.proc.write(body.includes('\n') ? `\x1b[200~${body}\x1b[201~` : body);
-    setTimeout(() => { if (e.tab.alive) e.proc.write('\r'); }, SUBMIT_DELAY_MS);
+    this.client.write(id, body.includes('\n') ? `\x1b[200~${body}\x1b[201~` : body);
+    setTimeout(() => this.client.write(id, '\r'), SUBMIT_DELAY_MS);
     return true;
+  }
+
+  list(): HostedTab[] { return this.client.tabs; }
+  replay(id: string): Promise<string> { return this.client.replay(id); }
+
+  /**
+   * Replace the running host with this build's version. It ends the host's sessions, so it is only called when all are idle,
+   * or when the user forces it. Returns the live tabs it had, for resuming.
+   */
+  async updateHost(): Promise<{ sessionId: string; cwd: string }[]> {
+    const live = this.client.tabs.filter((t) => t.alive).map((t) => ({ sessionId: t.sessionId, cwd: t.cwd }));
+    const old = this.client.tabs;
+    this.reconnecting = true; // this disconnect is planned
+    const gone = new Promise<void>((r) => this.client.once('disconnected', () => r()));
+    this.client.shutdown();
+    await Promise.race([gone, new Promise((r) => setTimeout(r, 5000))]);
+    for (const t of old) if (t.alive) this.opts.send('pty:exit', t.id, -1);
+    this.client.tabs = [];
+    await new Promise((r) => setTimeout(r, 700)); // the old host closes its pipe and exits
+    try { await this.start(); } finally { this.reconnecting = false; }
+    return live;
   }
 }

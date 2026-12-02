@@ -3,12 +3,13 @@
   "version": "0.0.1",
   "private": true,
   "description": "Desktop IDE for running many Claude Code sessions at once",
-  "main": "out/main.js",
+  "main": "launch.js",
   "scripts": {
     "build": "node build.mjs",
-    "start": "node build.mjs && electron .",
+    "start": "electron .",
     "typecheck": "tsc --noEmit -p .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "install-shortcut": "electron . --install-shortcut"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",

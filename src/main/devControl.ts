@@ -35,7 +35,8 @@ export function startDevControl(port: number, ctx: { win: BrowserWindow; ptys: P
         }
         case '/phase': if (ctx.cpu) ctx.cpu.phase = q('name'); return reply({ ok: true });
         case '/tabs': return reply(ctx.ptys.list());
-        case '/recent': return reply({ text: ctx.ptys.recent(q('tab')) });
+        case '/recent': return reply({ text: await ctx.ptys.replay(q('tab')) });
+        case '/host': return reply(ctx.ptys.list());
         case '/eval': return reply(await ctx.win.webContents.executeJavaScript(q('js')));
         case '/quit': reply({ ok: true }); setTimeout(() => app.quit(), 100); return;
         default: res.writeHead(404); res.end();

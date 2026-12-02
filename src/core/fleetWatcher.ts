@@ -62,6 +62,9 @@ export interface SessionView {
   context: ContextUse | null; // status-line figure when fresh, else the transcript's
   contextLevel: Level;
   interrupted: boolean;
+  /** In the middle of a turn (working, or stopped at a permission prompt). */
+  midTurn: boolean;
+  backgroundTasks: number;
 }
 
 export interface Snapshot { at: number; sessions: SessionView[]; tickets: Ticket[]; limits: LimitView[]; chains: Chain[]; resources: ResourceView[] }
@@ -307,6 +310,7 @@ export class FleetWatcher extends EventEmitter {
         cwd: s.cwd, title: s.title, status, waitsOn: wait?.on ?? null, lastActivity: s.lastActivity, phaseSince: s.phaseSince,
         currentTool: s.currentTool, lastAssistantText: s.lastAssistantText, lastPrompt: s.lastPrompt,
         model: s.model, contextTokens: s.contextTokens, context, contextLevel: levelFor(context?.pct), interrupted: s.interrupted,
+        midTurn: !s.ended && (s.phase === 'working' || !!s.permission), backgroundTasks: s.backgroundTasks,
       });
       // Tickets: the agent's own (from ask) win; otherwise the one derived from the transcript, unless he closed it.
       for (const a of asked) {

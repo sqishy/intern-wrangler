@@ -11,6 +11,8 @@ const builds = [
   // The fleet MCP server and the `fleet` command: plain Node scripts, started by Claude Code / agents, not by Electron.
   { ...common, entryPoints: ['src/fleet/mcp.ts'], outfile: 'out/fleet/mcp.js', platform: 'node', format: 'cjs' },
   { ...common, entryPoints: ['src/fleet/cli.ts'], outfile: 'out/fleet/cli.js', platform: 'node', format: 'cjs' },
+  // The session host: plain Node, run from its own installed copy (see src/main/hostClient.ts installHost).
+  { ...common, entryPoints: ['src/host/host.ts'], outfile: 'out/host/host.js', platform: 'node', format: 'cjs', external: ['node-pty'], sourcemap: false },
   { ...common, entryPoints: ['tools/fleet-probe.ts'], outfile: 'out/tools/fleet-probe.js', platform: 'node', format: 'cjs' },
 ];
 mkdirSync('out/renderer', { recursive: true });

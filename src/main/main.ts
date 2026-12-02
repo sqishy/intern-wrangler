@@ -1,6 +1,6 @@
 // Electron main process: window, hosted Claude Code sessions in pseudo-terminals, the fleet watcher,
 // desktop notifications, CPU log, and (with --dev-control) a localhost control port for automated checks.
-import { app, BrowserWindow, ipcMain, Notification, dialog, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, shell } from 'electron';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { FleetWatcher, defaultWatcherOptions, type Snapshot } from '../core/fleetWatcher';
@@ -20,7 +20,7 @@ const termRenderer = flagValue('renderer') ?? 'webgl';
 
 let win: BrowserWindow | null = null;
 let lastSnapshot: Snapshot | null = null;
-const notified = new Set<string>(); // tickets already announced: sessionId + since
+const notified = new Set<string>(); // tickets already signalled, by key
 
 /** His global settings (read-only). */
 function userSettings(): { statusLine?: { type?: string; command?: string }; hooks?: unknown } {
@@ -99,27 +99,43 @@ function updateRoster(snap: Snapshot, hosted: Set<string>): void {
 }
 
 /**
- * Windows shows toasts from an unpackaged app only if a Start-menu shortcut carries its AppUserModelID. Create (or fix) the
- * "Agent IDE" shortcut: it starts this app, and lets its notifications show.
+ * The Start-menu shortcut "Agent IDE": runs this repo's Electron on the repo (launch.js rebuilds if sources changed), with the
+ * app's icon and AppUserModelID (so a pinned taskbar button and the running window group together). Written by
+ * `npm run install-shortcut`, and repaired on start when it exists but points elsewhere (e.g. the repo moved).
  */
 const APP_ID = 'agent-ide';
-function ensureStartMenuShortcut(): void {
-  if (process.platform !== 'win32') return;
-  const link = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Agent IDE.lnk');
-  const want = { target: process.execPath, args: `"${ROOT}"`, cwd: ROOT, appUserModelId: APP_ID, description: 'Agent IDE: many Claude Code sessions at once' };
+
+/** A subagent of this session wrote its transcript in the last 90 s (subagents run while the main turn has ended). */
+function subagentsActive(transcript: string): boolean {
+  const dir = path.join(transcript.replace(/\.jsonl$/, ''), 'subagents');
+  try {
+    return fs.readdirSync(dir).some((n) => n.endsWith('.jsonl') && Date.now() - fs.statSync(path.join(dir, n)).mtimeMs < 90_000);
+  } catch { return false; }
+}
+const SHORTCUT = () => path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Agent IDE.lnk');
+function writeShortcut(force: boolean): string | null {
+  if (process.platform !== 'win32') return null;
+  const link = SHORTCUT();
+  const want = {
+    target: process.execPath, args: `"${ROOT}"`, cwd: ROOT, appUserModelId: APP_ID, icon: path.join(ROOT, 'assets', 'icon.ico'), iconIndex: 0,
+    description: 'Agent IDE: many Claude Code sessions at once',
+  };
   try {
     const have = fs.existsSync(link) ? shell.readShortcutLink(link) : null;
-    if (have && have.target === want.target && have.args === want.args && have.appUserModelId === APP_ID) return;
+    if (!have && !force) return null;
+    if (have && have.target === want.target && have.args === want.args && have.appUserModelId === APP_ID && have.icon === want.icon) return link;
     const ok = shell.writeShortcutLink(link, have ? 'replace' : 'create', want);
-    console.log(`[notify] Start-menu shortcut ${ok ? 'written' : 'could not be written'}: ${link}`);
+    console.log(`[shortcut] ${ok ? 'written' : 'could not be written'}: ${link}`);
+    return ok ? link : null;
   } catch (e) {
-    console.warn(`[notify] shortcut: ${e}`);
+    console.warn(`[shortcut] ${e}`);
+    return null;
   }
 }
 
 function createWindow(): void {
   win = new BrowserWindow({
-    width: 1600, height: 960, backgroundColor: '#141517', title: 'Agent IDE', show: !flag('hidden'),
+    width: 1600, height: 960, backgroundColor: '#141517', title: 'Agent IDE', show: !flag('hidden'), icon: path.join(ROOT, 'assets', 'icon.ico'),
     // --hidden: test runs paint off screen (capturePage still works) instead of popping a window over his work.
     paintWhenInitiallyHidden: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: !flag('hidden') },
@@ -128,46 +144,50 @@ function createWindow(): void {
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'), { query: { renderer: termRenderer } });
   win.on('closed', () => { win = null; });
   win.on('focus', () => win?.flashFrame(false));
+  // Reload the window (renderer-only changes) without touching any session: F5 or Ctrl+Shift+R. Not Ctrl+R: in a terminal
+  // that is Claude Code's history search.
+  win.webContents.on('before-input-event', (e, input) => {
+    if (input.type !== 'keyDown') return;
+    if (input.key === 'F5' || (input.control && input.shift && input.key.toLowerCase() === 'r')) { e.preventDefault(); win?.webContents.reload(); }
+  });
 }
 
-function notifyNewTickets(snap: Snapshot, initial: boolean): void {
+/**
+ * Something new waits on him: flash the taskbar button until he looks at the window. No Windows toasts: his rule
+ * (2026-12-02, "I don't care about windows notifications. I hate them"); the app signals with the flash and its own UI only.
+ */
+function signalNewTickets(snap: Snapshot, initial: boolean): void {
   let fresh = false;
   for (const t of snap.tickets) {
-    const key = t.key;
-    if (notified.has(key)) continue;
-    notified.add(key);
-    if (initial) continue; // do not announce what was already waiting at start-up
+    if (notified.has(t.key)) continue;
+    notified.add(t.key);
+    if (initial) continue; // not what was already waiting at start-up
     fresh = true;
-    if (!Notification.isSupported()) continue;
-    const s = snap.sessions.find((x) => x.sessionId === t.sessionId);
-    const name = s?.title ?? s?.project ?? t.sessionId.slice(0, 8);
-    const n = new Notification({
-      title: `${name} is waiting on you`,
-      body: (t.kind === 'permission' ? 'Permission: ' : '') + t.title.slice(0, 200),
-    });
-    n.on('click', () => {
-      if (!win) return;
-      if (win.isMinimized()) win.restore();
-      win.show(); win.focus();
-      win.webContents.send('ui:openTicket', t.sessionId);
-    });
-    n.on('failed', (_e, err) => console.warn(`[notify] failed: ${err}`));
-    n.on('show', () => console.log('[notify] shown'));
-    n.show();
-    console.log(`[notify] ${name}: ${t.title.slice(0, 80)}`);
+    console.log(`[signal] ${t.sessionId.slice(0, 8)}: ${t.title.slice(0, 80)}`);
   }
-  // Toasts can be off in Windows (his are: Settings > System > Notifications). Flash the taskbar button as well, until he
-  // looks at the window.
   if (fresh && win && !win.isFocused()) win.flashFrame(true);
 }
 
 // Test runs (--dev-control) keep their own profile, so they never share a cache or settings file with his running copy.
-if (flag('dev-control')) app.setPath('userData', path.join(SCRATCH, 'userdata-dev'));
+if (flag('dev-control')) {
+  app.setPath('userData', path.join(SCRATCH, 'userdata-dev'));
+  // ...and their own session host, so a test never shows up in (or stops) the host his copy uses.
+  process.env.AGENT_IDE_HOST_PIPE ||= '\\\\.\\pipe\\agent-ide-host-dev';
+  process.env.AGENT_IDE_HOST_HOME ||= path.join(SCRATCH, 'host-dev');
+}
 
-app.whenReady().then(() => {
-  app.setAppUserModelId(APP_ID); // Windows needs this, and a Start-menu shortcut with the same id, for notifications
-  ensureStartMenuShortcut();
+app.whenReady().then(async () => {
+  app.setAppUserModelId(APP_ID); // same id as the Start-menu shortcut, so its pinned button and this window group together
+  if (flag('install-shortcut')) {
+    const link = writeShortcut(true);
+    console.log(link ? `Start-menu shortcut: ${link}` : 'The Start-menu shortcut could not be written.');
+    app.exit(link ? 0 : 1);
+    return;
+  }
+  writeShortcut(false);
   const ptys = new PtyHost({
+    root: ROOT,
+    log: (l) => console.log(l),
     defaultCwd: SCRATCH,
     // Hosted sessions get the fleet hooks through --settings (per process; nothing global is touched).
     hookSettings: flag('no-hooks') ? null : writeHookSettings(),
@@ -177,6 +197,10 @@ app.whenReady().then(() => {
     onExit: (tab) => releaseEnded(tab.sessionId, lastSnapshot?.sessions.find((s) => s.sessionId === tab.sessionId)?.title ?? tab.sessionId.slice(0, 8)),
   });
   const lastTime = previousTabs(); // read before any tab of this run overwrites it
+  // Sessions live in the session host. If it is running, its sessions simply carry on; if not (first start, crash, reboot),
+  // it is started and the tabs that were open can be resumed.
+  let fresh = true;
+  try { fresh = (await ptys.start()).fresh; } catch (e) { console.error(`[host] ${e}`); dialog.showErrorBox('Agent IDE', `The session host could not start: ${e}`); }
   createWindow();
 
   const watcher = new FleetWatcher({ ...defaultWatcherOptions(), stalledAfterMs: Number(flagValue('stalled-min') ?? 10) * 60_000 });
@@ -188,7 +212,7 @@ app.whenReady().then(() => {
     for (const s of snap.sessions) {
       if (s.status === 'ended' && (involved.has(s.sessionId) || s.waitsOn)) releaseEnded(s.sessionId, s.title ?? s.project);
     }
-    notifyNewTickets(snap, initial);
+    signalNewTickets(snap, initial);
     win?.webContents.send('fleet:snapshot', snap);
   });
   watcher.on('warn', (m) => console.warn(m));
@@ -201,6 +225,8 @@ app.whenReady().then(() => {
   ipcMain.handle('fleet:get', () => lastSnapshot);
   ipcMain.handle('pty:spawn', (_e, opts: { cwd?: string; resume?: string; cols?: number; rows?: number; extraArgs?: string[] }) => ptys.spawn(opts));
   ipcMain.handle('pty:list', () => ptys.list());
+  ipcMain.handle('pty:replay', (_e, id: string) => ptys.replay(id));
+  ipcMain.handle('host:info', () => ({ running: ptys.runningVersion, wanted: ptys.wantedVersion, pid: ptys.hostPid }));
   ipcMain.on('pty:write', (_e, id: string, data: string) => ptys.write(id, data));
   ipcMain.handle('pty:send', (_e, id: string, text: string) => ptys.send(id, text));
   ipcMain.on('pty:resize', (_e, id: string, cols: number, rows: number) => ptys.resize(id, cols, rows));
@@ -211,7 +237,7 @@ app.whenReady().then(() => {
     const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], defaultPath: SCRATCH });
     return r.canceled ? null : r.filePaths[0];
   });
-  ipcMain.handle('tabs:previous', () => lastTime);
+  ipcMain.handle('tabs:previous', () => (fresh ? lastTime : []));
   // The user closes a ticket himself (the fallback when the agent did not): an agent's ticket file, or a derived one.
   ipcMain.handle('ticket:close', (_e, t: { sessionId: string; key: string; title: string; ticketId?: string }) => {
     if (t.ticketId) closeTickets(fleetDir(), t.sessionId, 'user', t.ticketId);
@@ -229,6 +255,30 @@ app.whenReady().then(() => {
   const port = flagValue('dev-control');
   if (port && win) startDevControl(Number(port), { win, ptys, cpu, shotsDir: path.join(SCRATCH, 'shots') });
 
-  app.on('before-quit', () => { ptys.killAll(); cpu?.stop(); watcher.stop(); });
+  // Updating the session host ends its sessions, so it waits until every hosted session is idle: not mid-turn, no background
+  // shells or agents, no subagent writing (or until the user forces it).
+  const hostUpdate = { forced: false, applying: false };
+  ipcMain.handle('host:updateNow', () => { hostUpdate.forced = true; return true; });
+  setInterval(async () => {
+    if (!ptys.runningVersion || ptys.runningVersion === ptys.wantedVersion || hostUpdate.applying) { win?.webContents.send('host:update', null); return; }
+    const live = ptys.list().filter((t) => t.alive);
+    const busy = live.filter((t) => {
+      const s = lastSnapshot?.sessions.find((x) => x.sessionId === t.sessionId);
+      return !s || s.midTurn || s.backgroundTasks > 0 || subagentsActive(s.file);
+    }).map((t) => lastSnapshot?.sessions.find((x) => x.sessionId === t.sessionId)?.title ?? t.sessionId.slice(0, 8));
+    win?.webContents.send('host:update', { waitingFor: busy, live: live.length });
+    if (busy.length && !hostUpdate.forced) return;
+    hostUpdate.applying = true;
+    logToUi(busy.length ? `Session host updated by force (${busy.length} busy sessions ended).` : 'Session host updated: all sessions were idle; resuming them.');
+    try {
+      const resumed = await ptys.updateHost();
+      for (const r of resumed) await ptys.spawn({ resume: r.sessionId, cwd: r.cwd });
+    } catch (e) { logToUi(`Session host update failed: ${e}`); }
+    hostUpdate.applying = false;
+    hostUpdate.forced = false;
+  }, 5000);
+
+  // The app closing leaves the sessions running in the host.
+  app.on('before-quit', () => { cpu?.stop(); watcher.stop(); });
   app.on('window-all-closed', () => app.quit());
 });

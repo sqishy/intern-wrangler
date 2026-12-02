@@ -25,4 +25,10 @@ contextBridge.exposeInMainWorld('ide', {
   previousTabs: () => ipcRenderer.invoke('tabs:previous'),
   closeTicket: (t: { sessionId: string; key: string; title: string; ticketId?: string }) => ipcRenderer.invoke('ticket:close', t),
   freeResource: (resource: string) => ipcRenderer.invoke('resource:free', resource),
+  hostTabs: () => ipcRenderer.invoke('pty:list'),
+  replay: (id: string) => ipcRenderer.invoke('pty:replay', id),
+  onHostTabs: on('host:tabs'),
+  onHostRestarted: on('host:restarted'),
+  onHostUpdate: on('host:update'),
+  updateHostNow: () => ipcRenderer.invoke('host:updateNow'),
 });
