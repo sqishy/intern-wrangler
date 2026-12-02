@@ -1,4 +1,9 @@
 /* Colours and layout from docs/mockup/Main.dc.html */
+/* JetBrains Mono (SIL OFL 1.1), copied from IntelliJ's JBR into assets/fonts: the terminal font (src/renderer/termTheme.ts). */
+@font-face { font-family: 'JetBrains Mono'; src: url('fonts/JetBrainsMono-Regular.ttf'); font-weight: 400; font-style: normal; }
+@font-face { font-family: 'JetBrains Mono'; src: url('fonts/JetBrainsMono-Bold.ttf'); font-weight: 700; font-style: normal; }
+@font-face { font-family: 'JetBrains Mono'; src: url('fonts/JetBrainsMono-Italic.ttf'); font-weight: 400; font-style: italic; }
+@font-face { font-family: 'JetBrains Mono'; src: url('fonts/JetBrainsMono-BoldItalic.ttf'); font-weight: 700; font-style: italic; }
 :root {
   --bg: #141517; --panel: #17191c; --bar: #1b1d21; --line: #2a2d33; --line2: #22252a; --term: #101113;
   --text: #e6e8eb; --muted: #9ba1aa; --soft: #aeb3bb; --chip: #23262b; --sel: #262a31; --blue: #8ab4f8;
@@ -46,7 +51,7 @@ button, input { font-family: inherit; }
 .waiting .row-title { font-size: 13px; color: #d4d7dc; line-height: 1.4; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
 .empty { margin: 8px; color: var(--muted); font-size: 13px; }
 
-.terminal { flex: 1 1 auto; min-width: 300px; display: flex; flex-direction: column; background: var(--term); }
+.terminal { flex: 1 1 auto; min-width: 300px; display: flex; flex-direction: column; background: var(--term-bg, var(--term)); }
 .tabs { display: flex; align-items: stretch; gap: 2px; padding: 6px 8px 0; background: var(--bar); border-bottom: 1px solid var(--line); }
 .tabs-label { align-self: center; padding: 0 10px 6px 4px; font-size: 13px; color: #c9ccd1; }
 .tab-strip { display: flex; gap: 2px; overflow-x: auto; min-width: 0; scrollbar-width: none; }

@@ -265,3 +265,22 @@ and the most recently active of them are kept). Checked on his machine (read-onl
   2 minutes lists processes (start times, and the claude.exe command lines), so a reused pid is not taken for the session. A dead process marks the session ended: its question leaves the waiting list and its locks are released.
 - Gotcha: the hook file is live for every session on the machine. An edit through a Python heredoc turned `\r?\n` into a raw line
   break and broke it (a syntax error) for about a minute. Edit it with the Edit tool, then `node --check hooks/fleet-hook.mjs`.
+
+## Terminal colours and font (2026-12-02)
+
+- **NO_COLOR was the colour loss.** Claude Code's Bash tool sets `NO_COLOR=1` for its commands, so an app started by an agent (and his
+  copy had IntelliJ's `TERMINAL_EMULATOR=JetBrains-JediTerm` in its env, so it came from that side) passed it to every hosted claude, and
+  Claude Code then draws its whole UI monochrome (white logo, no yellow "auto mode on", no blue code). `childEnv` now drops `NO_COLOR`,
+  `FORCE_COLOR`, `CLICOLOR*` and the variables naming another terminal (`TERMINAL_EMULATOR`, `TERM_SESSION_ID`, `TERM_PROGRAM*`,
+  `WT_*`, `COLORFGBG`) and keeps `TERM=xterm-256color`, `COLORTERM=truecolor` (test: `test/childEnv.test.ts`). Checked with the same
+  prompt before/after: `scratch/shots/colour-before.png`, `colour-after.png`. A session keeps the env it started with: sessions started
+  before the fix stay grey until they are restarted (`/exit`, then Resume) under an app that has the fix.
+- **Theme** (`src/renderer/termTheme.ts`, the one place): his IntelliJ 2025.3 uses the stock "Dark" scheme and default terminal font
+  settings. Values read from the install: `lib/app.jar` `themes/expUI/expUI_darkScheme.xml` (background `1e1f22`, text `bcbec4`, caret
+  `ced0d6`) and its parent "Darcula" in `DefaultColorSchemesManager.xml` (the 16 `CONSOLE_*_OUTPUT` colours, selection `214283`);
+  `plugins/terminal/lib/terminal.jar` (line spacing 1.2); `FontPreferences` defaults (JetBrains Mono 13). IntelliJ's 7 is GRAY `808080`
+  and 15 is WHITE. The "Islands Dark" scheme (`191a1c`) is a different, newer scheme; he is not on it.
+- **Font files:** JetBrains Mono is not installed system-wide, so four faces (SIL OFL 1.1) were copied from IntelliJ's `jbr/lib/fonts`
+  into `assets/fonts`; `build.mjs` copies them to `out/renderer/fonts`, `style.css` declares them. `loadTerminalFont()` runs before the
+  first terminal opens, otherwise xterm measures the cell with the fallback font. The UI's other mono text (`--mono`) now uses it too.
+- Applying: the theme/font is renderer code (F5 after a build); the env fix is main-process code (app restart). The host is unchanged.

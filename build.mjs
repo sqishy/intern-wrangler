@@ -19,6 +19,7 @@ mkdirSync('out/renderer', { recursive: true });
 cpSync('src/renderer/index.html', 'out/renderer/index.html');
 cpSync('node_modules/@xterm/xterm/css/xterm.css', 'out/renderer/xterm.css');
 cpSync('src/renderer/style.css', 'out/renderer/style.css');
+cpSync('assets/fonts', 'out/renderer/fonts', { recursive: true });
 if (watch) {
   for (const b of builds) (await esbuild.context(b)).watch();
 } else {

@@ -2,6 +2,7 @@
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebglAddon } from '@xterm/addon-webgl';
+import { TERMINAL_OPTIONS, TERMINAL_THEME, loadTerminalFont } from './termTheme';
 import type { Snapshot, SessionView } from '../core/fleetWatcher';
 import type { Ticket } from '../core/transcript';
 import { formatContext, formatReset, type ContextUse, type Level } from '../core/usage';
@@ -123,9 +124,7 @@ function createTerminal(tab: HostedTab, size: { cols: number; rows: number }): T
   $('term-host').append(pane);
   const term = new Terminal({
     cols: size.cols, rows: size.rows,
-    fontFamily: "'JetBrains Mono', 'Cascadia Mono', Consolas, monospace",
-    fontSize: 14, lineHeight: 1.0, cursorBlink: false, scrollback: 5000, allowProposedApi: true,
-    theme: { background: '#101113', foreground: '#e6e8eb', cursor: '#e6e8eb', selectionBackground: '#2b3b55' },
+    ...TERMINAL_OPTIONS, cursorBlink: false, scrollback: 5000, allowProposedApi: true,
   });
   const fit = new FitAddon();
   term.loadAddon(fit);
@@ -790,6 +789,8 @@ function renderHostUpdate(u: { waitingFor: string[]; live: number } | null): voi
 
 // ---------- wiring ----------
 async function main(): Promise<void> {
+  document.documentElement.style.setProperty('--term-bg', TERMINAL_THEME.background ?? '#1e1f22');
+  await loadTerminalFont();
   defaults = await ide.defaults();
   const form = $<HTMLFormElement>('new-form');
   const input = $<HTMLInputElement>('new-cwd');

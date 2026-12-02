@@ -45,6 +45,11 @@ export function childEnv(parent: NodeJS.ProcessEnv): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(parent)) if (v !== undefined && !SESSION_ENV.test(k)) env[k] = v;
   delete env.ELECTRON_RUN_AS_NODE;
+  // Colour: NO_COLOR (set by Claude Code's Bash tool, so present whenever an agent started the app) turns Claude Code's UI
+  // monochrome; FORCE_COLOR could pin a lower level. Variables naming another terminal (IntelliJ's JediTerm, Windows Terminal,
+  // mintty) would describe the wrong terminal to the session. This terminal is xterm.js with 24-bit colour.
+  for (const k of ['NO_COLOR', 'FORCE_COLOR', 'CLICOLOR', 'CLICOLOR_FORCE', 'TERMINAL_EMULATOR', 'TERM_SESSION_ID', 'TERM_PROGRAM',
+    'TERM_PROGRAM_VERSION', 'WT_SESSION', 'WT_PROFILE_ID', 'COLORFGBG']) delete env[k];
   env.TERM = 'xterm-256color';
   env.COLORTERM = 'truecolor';
   return env;
