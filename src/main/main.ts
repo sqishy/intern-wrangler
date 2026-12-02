@@ -7,7 +7,7 @@ import { FleetWatcher, defaultWatcherOptions, type Snapshot } from '../core/flee
 import { PtyHost, type HostedTab } from './ptyHost';
 import { PidChecker } from './procs';
 import { isRunning } from '../core/transcript';
-import { closeDerived, closeTickets, fleetDir, pruneTickets, readLock, releaseSession, unlock, writeRoster, type RosterEntry } from '../fleet/store';
+import { closeDerived, closeTickets, fleetDir, markNameSynced, setName, pruneTickets, readLock, releaseSession, unlock, writeRoster, type RosterEntry } from '../fleet/store';
 import { CpuLog } from './cpuLog';
 import { startDevControl } from './devControl';
 
@@ -249,6 +249,14 @@ app.whenReady().then(async () => {
     else closeDerived(fleetDir(), t.sessionId, t.key, t.title);
     return true;
   });
+  // His name for a session ('' clears it, back to Claude Code's title). The renderer brings Claude Code in step (/rename) when the
+  // session is hosted and idle, then reports it with session:nameSynced.
+  ipcMain.handle('session:rename', (_e, sessionId: string, name: string) => {
+    setName(watcher.opts.fleetDir, sessionId, name, watcher.get(sessionId)?.customTitle ?? null);
+    watcher.rescan();
+    return true;
+  });
+  ipcMain.handle('session:nameSynced', (_e, sessionId: string, name: string) => { markNameSynced(watcher.opts.fleetDir, sessionId, name); return true; });
   // Free a resource whose holder is stuck: it goes to the next in line.
   ipcMain.handle('resource:free', (_e, resource: string) => {
     const l = readLock(fleetDir(), resource);

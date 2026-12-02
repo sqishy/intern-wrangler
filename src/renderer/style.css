@@ -59,6 +59,12 @@ button, input { font-family: inherit; }
 .tab.sel { background: var(--tab-sel); border-color: var(--tab-sel-border); border-bottom-color: var(--tab-sel); color: #fff; }
 .tab .q { padding: 0 6px; border-radius: 999px; background: var(--amber); color: #1a1204; font-size: 11px; font-weight: 700; }
 .tab .x { margin-left: 2px; opacity: .6; border: 0; background: transparent; color: inherit; cursor: pointer; padding: 0 2px; }
+.tab.renaming { cursor: text; padding: 3px 6px; }
+.rename-input { font: inherit; font-size: 13px; color: #fff; background: var(--term); border: 1px solid var(--tab-sel-border); border-radius: 4px; padding: 2px 6px; min-width: 12ch; width: 22ch; max-width: 100%; outline: none; }
+.row-name .rename-input { width: 100%; font-family: var(--mono); }
+.ctx-menu { position: fixed; z-index: 1000; min-width: 140px; padding: 4px; background: var(--bar); border: 1px solid #343840; border-radius: 6px; box-shadow: 0 6px 20px rgba(0,0,0,.45); display: flex; flex-direction: column; }
+.ctx-menu button { text-align: left; padding: 6px 10px; border: 0; border-radius: 4px; background: transparent; color: var(--text); font-size: 13px; cursor: pointer; }
+.ctx-menu button:hover, .ctx-menu button:focus { background: var(--sel); outline: none; }
 .new-tab { align-self: center; margin: 0 0 6px 6px; width: 28px; height: 26px; border-radius: 6px; border: 1px solid #2f333a; background: transparent; color: #c9ccd1; font-size: 16px; cursor: pointer; }
 .new-form { display: flex; gap: 8px; align-items: center; padding: 8px 12px; background: #15171a; border-bottom: 1px solid var(--line2); font-size: 13px; }
 .new-form input { flex: 1 1 auto; padding: 6px 10px; border-radius: 6px; border: 1px solid #343840; background: var(--term); color: var(--text); font-family: var(--mono); font-size: 13px; }

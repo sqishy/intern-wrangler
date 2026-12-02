@@ -87,3 +87,39 @@ describe('FleetWatcher', () => {
     expect(snap.tickets).toEqual([]);
   });
 });
+
+describe('session names', () => {
+  it('shows his name over Claude Code title, and lets a later /rename in the session win', async () => {
+    const { setName, markNameSynced, listNames } = await import('../src/fleet/store');
+    const projects = path.join(root, 'projects');
+    const proj = path.join(projects, 'C--x-demo');
+    fs.mkdirSync(proj, { recursive: true });
+    const f = path.join(proj, 'S1.jsonl');
+    const title = (t: string) => JSON.stringify({ type: 'custom-title', customTitle: t, sessionId: 'S1' });
+    fs.writeFileSync(f, userLine('go') + '\n' + title('claude-name') + '\n');
+    const fleet = path.join(root, 'fleet');
+    w = new FleetWatcher({ projectsDir: projects, eventsFile: path.join(fleet, 'events.jsonl'), statusDir: path.join(fleet, 'status'), fleetDir: fleet, activeWithinMs: 24 * 3600_000, stalledAfterMs: 600_000, rescanMs: 500, debounceMs: 20 });
+    const first = nextSnapshot(w, (s) => s.sessions.length > 0);
+    w.start();
+    expect((await first).sessions[0].title).toBe('claude-name');
+
+    const named = nextSnapshot(w, (s) => s.sessions[0]?.title === 'Mine');
+    setName(fleet, 'S1', '  Mine \n', 'claude-name');
+    let snap = await named;
+    expect(snap.sessions[0].claudeTitle).toBe('claude-name');
+    expect(snap.names).toEqual([{ sessionId: 'S1', name: 'Mine', pending: true }]);
+
+    // The app's /rename lands: Claude Code's title becomes his name; still his.
+    markNameSynced(fleet, 'S1', 'Mine');
+    fs.appendFileSync(f, title('Mine') + '\n');
+    snap = await nextSnapshot(w, (s) => s.names[0]?.pending === false && s.sessions[0]?.claudeTitle === 'Mine');
+    expect(snap.sessions[0].title).toBe('Mine');
+
+    // He renames it in the session itself: Claude Code's newer title wins and his entry goes.
+    const other = nextSnapshot(w, (s) => s.sessions[0]?.title === 'typed-in-claude');
+    fs.appendFileSync(f, title('typed-in-claude') + '\n');
+    snap = await other;
+    expect(snap.names).toEqual([]);
+    expect(listNames(fleet)).toEqual([]);
+  });
+});

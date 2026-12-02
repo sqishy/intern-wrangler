@@ -7,7 +7,7 @@ import type { Snapshot, SessionView } from '../core/fleetWatcher';
 import type { Ticket } from '../core/transcript';
 import { formatContext, formatReset, type ContextUse, type Level } from '../core/usage';
 import { isRunning } from '../core/transcript';
-import { keysForItem, parseMenu } from '../core/promptMenu';
+import { inputBoxEmpty, keysForItem, parseMenu } from '../core/promptMenu';
 
 interface HostedTab { id: string; sessionId: string; cwd: string; pid: number; alive: boolean; exitCode: number | null; cols: number; rows: number }
 interface IdeApi {
@@ -34,6 +34,8 @@ interface IdeApi {
   previousTabs(): Promise<{ sessionId: string; cwd: string }[]>;
   closeTicket(t: { sessionId: string; key: string; title: string; ticketId?: string }): Promise<boolean>;
   freeResource(resource: string): Promise<{ released: boolean; next: string | null }>;
+  rename(sessionId: string, name: string): Promise<boolean>;
+  nameSynced(sessionId: string, name: string): Promise<boolean>;
 }
 declare global { interface Window { ide: IdeApi; __dev: unknown } }
 const ide = window.ide;
@@ -55,7 +57,7 @@ const KIND_LABEL: Record<string, string> = { decision: 'Decision', permission: '
 // ---------- state ----------
 interface Tab { id: string; sessionId: string; cwd: string; alive: boolean; term: Terminal; fit: FitAddon; pane: HTMLDivElement; renderer: 'webgl' | 'dom'; gl: WebglAddon | null; glFailed: boolean }
 const tabs = new Map<string, Tab>();
-let snap: Snapshot = { at: Date.now(), sessions: [], tickets: [], limits: [], chains: [], resources: [] };
+let snap: Snapshot = { at: Date.now(), sessions: [], tickets: [], limits: [], chains: [], resources: [], names: [] };
 let selected: { kind: 'tab'; id: string } | { kind: 'external'; sessionId: string } | null = null;
 let openTicket: string | null = null; // sessionId of the ticket shown in the question pane
 let defaults = { cwd: '', renderer: 'webgl' };
@@ -248,11 +250,133 @@ function rows(): Row[] {
   }
   for (const t of tabs.values()) {
     if (seen.has(t.sessionId)) continue;
-    out.push({ key: t.sessionId, name: shortPath(t.cwd), status: t.alive ? 'starting' : 'exited', since: Date.now(), detail: 'No prompt yet', hosted: t, view: null, running: t.alive });
+    out.push({ key: t.sessionId, name: snap.names.find((n) => n.sessionId === t.sessionId)?.name ?? shortPath(t.cwd), status: t.alive ? 'starting' : 'exited', since: Date.now(), detail: 'No prompt yet', hosted: t, view: null, running: t.alive });
   }
   return out;
 }
 function shortPath(p: string): string { return p.split(/[\\/]/).filter(Boolean).pop() ?? p; }
+
+// ---------- renaming ----------
+// His names live in ~/.claude/fleet/names/ (main process); the watcher puts them in every session's title, so the tab, the Status
+// row, the waiting list, the question pane, the Queue tab and the `who` roster all follow. Editing is inline; while it is open the
+// list it sits in is not redrawn (a redraw would take the focus away).
+let renaming: { sessionId: string; where: 'tab' | 'row' } | null = null;
+
+function startRename(sessionId: string, where: 'tab' | 'row', current: string): void {
+  renaming = null;
+  render();
+  const host = where === 'tab'
+    ? document.querySelector<HTMLElement>(`#tab-strip [data-sid="${sessionId}"]`)
+    : document.querySelector<HTMLElement>(`#status-list [data-sid="${sessionId}"] .row-name`);
+  if (!host) return;
+  renaming = { sessionId, where };
+  const input = h('input', { type: 'text', class: 'rename-input', maxlength: '80', spellcheck: 'false',
+    'aria-label': "New name: Enter saves, Esc cancels; empty goes back to Claude Code's title" }) as HTMLInputElement;
+  input.value = current;
+  let done = false;
+  const finish = (save: boolean) => {
+    if (done) return;
+    done = true;
+    renaming = null;
+    const v = input.value.trim();
+    if (save && v !== current) { void ide.rename(sessionId, v); logSent(v ? `Renamed "${current}" to "${v}".` : `"${current}" goes back to Claude Code's title.`); }
+    render();
+  };
+  input.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+  };
+  for (const ev of ['click', 'dblclick', 'mousedown', 'keyup', 'keypress']) input.addEventListener(ev, (e) => e.stopPropagation());
+  input.onblur = () => finish(true);
+  if (where === 'tab') {
+    // An input inside a <button> does not take typing well: swap the whole tab for a plain box while editing.
+    const box = h('div', { class: host.className + ' renaming', 'data-sid': sessionId }, input);
+    host.replaceWith(box);
+  } else host.replaceChildren(input);
+  input.focus();
+  input.select();
+}
+
+/** A small right-click menu (plain DOM, so it ports as is). */
+function showMenu(x: number, y: number, items: [string, () => void][]): void {
+  document.querySelector('.ctx-menu')?.remove();
+  const m = h('div', { class: 'ctx-menu', role: 'menu' });
+  const close = () => {
+    m.remove();
+    window.removeEventListener('mousedown', outside, true);
+    window.removeEventListener('keydown', esc, true);
+    window.removeEventListener('blur', close);
+  };
+  const outside = (e: MouseEvent) => { if (!m.contains(e.target as Node)) close(); };
+  const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+  for (const [label, fn] of items) {
+    const b = h('button', { type: 'button', role: 'menuitem' }, label);
+    b.onclick = () => { close(); fn(); };
+    m.append(b);
+  }
+  m.style.left = `${x}px`;
+  m.style.top = `${y}px`;
+  document.body.append(m);
+  (m.firstElementChild as HTMLElement | null)?.focus();
+  window.addEventListener('mousedown', outside, true);
+  window.addEventListener('keydown', esc, true);
+  window.addEventListener('blur', close);
+}
+
+/** The rows at the bottom of a terminal's buffer (not the scrolled-to view). */
+function bottomLines(t: Tab): string[] {
+  const b = t.term.buffer.active;
+  const out: string[] = [];
+  for (let i = 0; i < t.term.rows; i++) out.push(b.getLine(b.baseY + i)?.translateToString(true) ?? '');
+  return out;
+}
+
+/**
+ * Brings Claude Code's own title in step with his name (/rename, so its resume picker shows it too): only for a hosted session that is
+ * idle at its prompt with an empty input box, never mid-turn or at a menu, and never over something he is typing. Otherwise it waits
+ * for the next snapshot or tick; the name in the app is in use either way.
+ */
+const renameSent = new Set<string>();
+function syncNames(): void {
+  for (const n of snap.names) {
+    if (!n.pending) continue;
+    const key = `${n.sessionId}\n${n.name}`;
+    if (renameSent.has(key)) continue;
+    const t = tabBySession(n.sessionId);
+    if (!t || !t.alive) continue;
+    const v = snap.sessions.find((s) => s.sessionId === n.sessionId);
+    if (v && (v.midTurn || v.status === 'working' || v.status === 'stalled' || v.status === 'ended')) continue;
+    if (inputBoxEmpty(bottomLines(t)) !== true) continue;
+    renameSent.add(key);
+    ide.log(`[names] ${n.sessionId}: /rename ${n.name}`);
+    void ide.send(t.id, `/rename ${n.name}`).then(() => ide.nameSynced(n.sessionId, n.name));
+  }
+}
+
+/** The bottom of the Status column: the empty note and the ended sessions behind their checkbox. */
+function renderStatusTail(list: HTMLElement, all: Row[], endedRows: Row[], rowEl: (r: Row, sel: boolean, extra: string) => HTMLElement,
+  resumeButton: (r: Row, mayBeOpen: boolean) => HTMLElement, now: number): void {
+  if (!all.length) list.append(h('p', { class: 'empty' }, 'No session is running.'));
+  // Ended sessions: a checkbox at the bottom (remembered); when on, listed greyed, each with "Resume here".
+  const box = h('input', { type: 'checkbox', id: 'show-ended' }) as HTMLInputElement;
+  box.checked = showEnded;
+  box.onchange = () => { showEnded = box.checked; localStorage.setItem('showEnded', showEnded ? '1' : '0'); render(); };
+  list.append(h('label', { class: 'ended-toggle', for: 'show-ended' }, box, ` Show ended sessions (${endedRows.length})`));
+  if (showEnded) {
+    for (const r of endedRows.sort((a, b) => (b.view?.lastActivity ?? 0) - (a.view?.lastActivity ?? 0))) {
+      const el = rowEl(r, false, ' ended-row');
+      el.title = 'Ended';
+      el.append(dot('#5f646c'),
+        h('span', { class: 'row-body' },
+          h('span', { class: 'row-top' }, h('span', { class: 'row-name' }, r.name), h('span', { class: 'row-since' }, ago(r.view?.lastActivity ?? r.since, now))),
+          h('span', { class: 'row-detail' }, r.detail),
+          h('span', { class: 'row-actions' }, resumeButton(r, false))));
+      list.append(el);
+    }
+  }
+
+}
 
 function render(): void {
   const now = Date.now();
@@ -293,13 +417,15 @@ function render(): void {
     return b;
   };
   const rowEl = (r: Row, sel: boolean, extra: string): HTMLElement => {
-    const el = h('div', { role: 'button', tabindex: '0', class: 'row' + (sel ? ' sel' : '') + extra, 'aria-pressed': String(sel) });
+    const el = h('div', { role: 'button', tabindex: '0', class: 'row' + (sel ? ' sel' : '') + extra, 'aria-pressed': String(sel), 'data-sid': r.key });
     const open = () => (r.hosted ? select({ kind: 'tab', id: r.hosted.id }) : select({ kind: 'external', sessionId: r.key }));
     el.onclick = open;
+    // Renaming is right-click only (his rule, 2026-12-02: no double-click).
+    el.oncontextmenu = (e) => { e.preventDefault(); showMenu(e.clientX, e.clientY, [['Rename', () => startRename(r.key, 'row', r.name)]]); };
     el.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } };
     return el;
   };
-  list.replaceChildren(...all.map((r) => {
+  if (renaming?.where !== 'row') list.replaceChildren(...all.map((r) => {
     const st = STATES[r.status];
     const sel = (selected?.kind === 'tab' && r.hosted?.id === selected.id) || (selected?.kind === 'external' && selected.sessionId === r.key);
     const name = h('span', { class: 'row-name', title: r.view?.cwd ?? r.hosted?.cwd ?? '' }, r.name);
@@ -322,38 +448,22 @@ function render(): void {
         r.hosted ? null : h('span', { class: 'row-actions' }, resumeButton(r, true))));
     return el;
   }));
-  if (!all.length) list.append(h('p', { class: 'empty' }, 'No session is running.'));
-
-  // Ended sessions: a checkbox at the bottom (remembered); when on, listed greyed, each with "Resume here".
-  const box = h('input', { type: 'checkbox', id: 'show-ended' }) as HTMLInputElement;
-  box.checked = showEnded;
-  box.onchange = () => { showEnded = box.checked; localStorage.setItem('showEnded', showEnded ? '1' : '0'); render(); };
-  list.append(h('label', { class: 'ended-toggle', for: 'show-ended' }, box, ` Show ended sessions (${endedRows.length})`));
-  if (showEnded) {
-    for (const r of endedRows.sort((a, b) => (b.view?.lastActivity ?? 0) - (a.view?.lastActivity ?? 0))) {
-      const el = rowEl(r, false, ' ended-row');
-      el.title = 'Ended';
-      el.append(dot('#5f646c'),
-        h('span', { class: 'row-body' },
-          h('span', { class: 'row-top' }, h('span', { class: 'row-name' }, r.name), h('span', { class: 'row-since' }, ago(r.view?.lastActivity ?? r.since, now))),
-          h('span', { class: 'row-detail' }, r.detail),
-          h('span', { class: 'row-actions' }, resumeButton(r, false))));
-      list.append(el);
-    }
-  }
+  if (renaming?.where !== 'row') renderStatusTail(list, all, endedRows, rowEl, resumeButton, now);
 
   // tab strip
   const strip = $('tab-strip');
-  strip.replaceChildren(...[...tabs.values()].map((t) => {
+  if (renaming?.where !== 'tab') strip.replaceChildren(...[...tabs.values()].map((t) => {
     const r = all.find((x) => x.hosted === t);
     const st = STATES[r?.status ?? 'starting'];
     const sel = selected?.kind === 'tab' && selected.id === t.id;
     const x = h('button', { type: 'button', class: 'x', 'aria-label': 'Close tab', title: 'Close tab (ends the session)' }, '×');
     x.onclick = (e) => { e.stopPropagation(); closeTab(t.id); };
     const tip = `${r?.name ?? shortPath(t.cwd)}: ${st.label}, ${contextTip(r?.view?.context)}`;
-    const b = h('button', { type: 'button', role: 'tab', class: 'tab' + (sel ? ' sel' : ''), 'aria-selected': String(sel), 'aria-label': `${r?.name ?? t.id}, ${st.label.toLowerCase()}`, title: tip },
-      dot(st.color), r?.name ?? shortPath(t.cwd), r?.status === 'you' ? h('span', { class: 'q', 'aria-hidden': 'true' }, '?') : null, x);
+    const name = r?.name ?? shortPath(t.cwd);
+    const b = h('button', { type: 'button', role: 'tab', class: 'tab' + (sel ? ' sel' : ''), 'aria-selected': String(sel), 'aria-label': `${name}, ${st.label.toLowerCase()}`, title: `${tip}\nRight-click to rename`, 'data-sid': t.sessionId },
+      dot(st.color), h('span', { class: 'tab-name' }, name), r?.status === 'you' ? h('span', { class: 'q', 'aria-hidden': 'true' }, '?') : null, x);
     b.onclick = () => select({ kind: 'tab', id: t.id });
+    b.oncontextmenu = (e) => { e.preventDefault(); showMenu(e.clientX, e.clientY, [['Rename', () => startRename(t.sessionId, 'tab', name)]]); };
     return b;
   }));
 
@@ -808,7 +918,8 @@ async function main(): Promise<void> {
   $('view-work').onclick = () => { view = 'work'; render(); };
   $('view-queue').onclick = () => { view = 'queue'; render(); };
 
-  ide.onSnapshot((s) => { snap = s; render(); if (!recent.hidden) renderRecent(); });
+  ide.onSnapshot((s) => { snap = s; render(); if (!recent.hidden) renderRecent(); syncNames(); });
+  setInterval(syncNames, 3000); // an idle moment can come without a new snapshot (he clears his draft)
   ide.onLog((line) => logSent(line));
   ide.onOpenTicket((sid) => { openTicket = sid; const t = tabBySession(sid); select(t ? { kind: 'tab', id: t.id } : { kind: 'external', sessionId: sid }); });
   const first = await ide.fleet();

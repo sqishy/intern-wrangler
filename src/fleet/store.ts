@@ -221,6 +221,36 @@ export function writeRoster(dir: string, sessions: RosterEntry[]): void {
 }
 export function readRoster(dir: string): Roster | null { return readJson<Roster>(path.join(dir, 'sessions.json')); }
 
+// ---------- names (set by the user in the app; shown everywhere the app names a session) ----------
+
+/**
+ * names/<session id>.json. `claude`: whether Claude Code's own title (/rename) has been brought in step yet; it is done for hosted
+ * sessions when they are idle with an empty input box. `claude_before`: Claude Code's custom title when the name was set, so a later
+ * /rename typed in the session itself (a different title) can be told apart and win.
+ */
+export interface NameFile { session_id: string; name: string; set_at: number; claude: 'pending' | 'synced'; claude_before: string | null }
+
+const NAME_MAX = 80;
+/** One line, trimmed, at most 80 characters; '' means "no name". */
+export function cleanName(name: string): string { return name.replace(/\s+/g, ' ').trim().slice(0, NAME_MAX); }
+
+export function setName(dir: string, sessionId: string, name: string, claudeBefore: string | null): NameFile | null {
+  const file = path.join(dir, 'names', `${sessionId}.json`);
+  const n = cleanName(name);
+  if (!n) { try { fs.unlinkSync(file); } catch { /* none */ } return null; }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const f: NameFile = { session_id: sessionId, name: n, set_at: Date.now(), claude: 'pending', claude_before: claudeBefore };
+  writeJson(file, f);
+  return f;
+}
+export function markNameSynced(dir: string, sessionId: string, name: string): void {
+  const file = path.join(dir, 'names', `${sessionId}.json`);
+  const f = readJson<NameFile>(file);
+  if (f && f.name === name && f.claude !== 'synced') writeJson(file, { ...f, claude: 'synced' } satisfies NameFile);
+}
+export function clearName(dir: string, sessionId: string): void { try { fs.unlinkSync(path.join(dir, 'names', `${sessionId}.json`)); } catch { /* none */ } }
+export function listNames(dir: string): NameFile[] { return readAll<NameFile>(path.join(dir, 'names')); }
+
 // ---------- waits ----------
 
 export function setWait(dir: string, sessionId: string, on: WaitOn): void {

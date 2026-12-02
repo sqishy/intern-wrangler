@@ -284,3 +284,26 @@ and the most recently active of them are kept). Checked on his machine (read-onl
   into `assets/fonts`; `build.mjs` copies them to `out/renderer/fonts`, `style.css` declares them. `loadTerminalFont()` runs before the
   first terminal opens, otherwise xterm measures the cell with the fallback font. The UI's other mono text (`--mono`) now uses it too.
 - Applying: the theme/font is renderer code (F5 after a build); the env fix is main-process code (app restart). The host is unchanged.
+
+## Renaming sessions (checked live 2026-12-02, test host, hidden window)
+
+- **His rule: right-click only.** Right-click a tab or a Status row, choose Rename, type; Enter saves, Esc cancels, leaving the box
+  (blur) saves. An empty name drops his name and the app shows Claude Code's title again. While the box is open the list it sits in
+  is not redrawn (a redraw would steal the focus); a tab swaps its `<button>` for a plain `div` while editing (inputs inside buttons
+  take typing badly).
+- **Store:** `~/.claude/fleet/names/<session id>.json` = `{session_id, name, set_at, claude: pending|synced, claude_before}`, one file
+  per session like tickets/locks/waits (no shared file to race on). The watcher reads it with the other fleet state and puts the name
+  into `SessionView.title` (Claude Code's own title stays in `claudeTitle`), so the tab, Status row, waiting list, question pane,
+  Queue tab and the `who` roster (`sessions.json`) all follow; the queue also keeps Claude Code's title as an alias for `wait_for`.
+- **Claude Code has `/rename <name>`** (2.1.334): a local command, no model turn, works before the first prompt, takes spaces. It writes
+  `custom-title` and `agent-name` lines to the transcript (what its resume picker shows) and injects a short "The user named this
+  session ..." reminder for the model. The app types `/rename <name>` into a hosted tab only when the session is not mid-turn and
+  Claude Code's input box is empty (`inputBoxEmpty` in `src/core/promptMenu.ts` reads the bottom of the buffer: rule, `❯ `, rule;
+  a draft, a menu or a dialog means wait). It retries on every snapshot and every 3 s. Checked: renamed while the session was writing
+  a long reply, it stayed `pending` until the turn ended, then synced; with "half a draft" in the box it waited until the draft was
+  cleared. Sessions outside the app keep the name in the app only (synced if they are later resumed here).
+- **Renamed in Claude Code itself:** if the transcript's custom title changes to something that is neither his name nor the title it
+  had when he named it (`claude_before`), Claude Code's newer title wins and his entry is deleted (checked: `/rename typed-in-claude`
+  typed in the tab replaced the app's name everywhere, roster included).
+- Clearing his name does not undo the /rename already sent: Claude Code keeps that title, so the app falls back to it.
+- Test helper: `/type` on the dev-control port JSON-parses its text, so a double quote in it fails; use single quotes.

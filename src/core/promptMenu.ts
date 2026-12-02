@@ -45,3 +45,22 @@ export function parseMenu(lines: string[]): Menu | null {
 export function keysForItem(n: number): string {
   return String(n);
 }
+
+const RULE = /^─{8,}/; // a horizontal rule of Claude Code's input box (the top one may carry the session title at its right end)
+
+/**
+ * Whether Claude Code's input box (the last box on screen: rule, "❯ <draft>", rule) is empty. True only for a one-row box with
+ * nothing after the prompt sign; false when it holds a draft; null when no input box is on screen (a menu, a dialog, start-up).
+ * Used before the app types into a session itself, so it never mixes its text into something he is typing.
+ */
+export function inputBoxEmpty(lines: string[]): boolean | null {
+  let bottom = -1;
+  for (let i = lines.length - 1; i >= 2; i--) if (RULE.test(lines[i].trim()) && /^─+$/.test(lines[i].trim())) { bottom = i; break; }
+  if (bottom < 0) return null;
+  // The box's rows run from the row under the top rule to the row above the bottom rule.
+  let top = -1;
+  for (let i = bottom - 1; i >= 0 && i >= bottom - 30; i--) if (RULE.test(lines[i].trim())) { top = i; break; }
+  if (top < 0 || !/^\s*❯/.test(lines[top + 1] ?? '')) return null;
+  if (bottom - top !== 2) return false; // a draft of more than one row
+  return /^\s*❯\s*$/.test(lines[top + 1]);
+}

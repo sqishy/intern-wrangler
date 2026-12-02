@@ -9,7 +9,7 @@ import {
   applyHookEvent, applyRawLine, deriveStatus, newSession, sameEvent, ticketFor,
   type HookEvent, type Liveness, type SessionState, type Status, type Ticket,
 } from './transcript';
-import { listLocks, listTickets, listWaits, type LockFile, type TicketFile, type WaitFile } from '../fleet/store';
+import { clearName, listLocks, listNames, listTickets, listWaits, type LockFile, type NameFile, type TicketFile, type WaitFile } from '../fleet/store';
 import { accountForUnknown } from './liveness';
 import { buildQueue, type Chain, type QSession, type ResourceView } from './queue';
 import { accountLimits, levelFor, parseStatusSnapshot, pickContext, type ContextUse, type Level, type LimitView, type StatusSnapshot } from './usage';
@@ -53,7 +53,8 @@ export interface SessionView {
   file: string;
   project: string; // folder name of the cwd, or the slug if no cwd is known yet
   cwd: string | null;
-  title: string | null;
+  title: string | null; // his name from the app if he gave one, else Claude Code's (custom title > agent name > AI title)
+  claudeTitle: string | null; // Claude Code's own title
   /** Status, plus 'other' (waiting on an agent / resource / job) and 'blocked' (its line ends at the user, a stall or a loop). */
   status: Status | 'other' | 'blocked';
   waitsOn: WaitFile['on'] | null;
@@ -74,7 +75,9 @@ export interface SessionView {
   pid: number | null;
 }
 
-export interface Snapshot { at: number; sessions: SessionView[]; tickets: Ticket[]; limits: LimitView[]; chains: Chain[]; resources: ResourceView[] }
+/** names: the names he set in the app (also for tabs with no transcript yet); pending = not yet applied to Claude Code. */
+export interface NameView { sessionId: string; name: string; pending: boolean }
+export interface Snapshot { at: number; sessions: SessionView[]; tickets: Ticket[]; limits: LimitView[]; chains: Chain[]; resources: ResourceView[]; names: NameView[] }
 
 interface Tracked { state: SessionState; tailer: LineTailer; slug: string }
 
@@ -102,6 +105,7 @@ export class FleetWatcher extends EventEmitter {
   private tickets: TicketFile[] = [];
   private locks: LockFile[] = [];
   private waits: WaitFile[] = [];
+  private names: NameFile[] = [];
   private lastSnapshotKey = '';
 
   constructor(readonly opts: WatcherOptions = defaultWatcherOptions()) {
@@ -153,7 +157,7 @@ export class FleetWatcher extends EventEmitter {
       fs.mkdirSync(this.opts.fleetDir, { recursive: true });
       this.stateWatcher = fs.watch(this.opts.fleetDir, { recursive: true }, (_ev, name) => {
         const rel = name?.toString() ?? '';
-        if (/^(tickets|locks|waits)[\\/][^.].*\.json$/.test(rel)) { this.stateDirty = true; this.schedule(); }
+        if (/^(tickets|locks|waits|names)[\\/][^.].*\.json$/.test(rel)) { this.stateDirty = true; this.schedule(); }
       });
     } catch {
       this.stateWatcher = null;
@@ -164,6 +168,7 @@ export class FleetWatcher extends EventEmitter {
     this.tickets = listTickets(this.opts.fleetDir);
     this.locks = listLocks(this.opts.fleetDir);
     this.waits = listWaits(this.opts.fleetDir);
+    this.names = listNames(this.opts.fleetDir);
   }
 
   private watchStatus(): void {
@@ -299,6 +304,16 @@ export class FleetWatcher extends EventEmitter {
     for (const t of this.tickets) if (t.status === 'open' && !t.derived_key) openAgent.set(t.session_id, [...(openAgent.get(t.session_id) ?? []), t]);
     const closedDerived = new Set(this.tickets.filter((t) => t.derived_key && t.status === 'closed').map((t) => t.derived_key!));
     const waitOf = new Map(this.waits.map((w) => [w.session_id, w]));
+    // His names win over Claude Code's title, unless the session was renamed in Claude Code itself afterwards (its custom title
+    // changed to something else than his name): then Claude Code's newer title wins and his entry is dropped.
+    const nameOf = new Map<string, NameFile>();
+    for (const n of this.names) {
+      const st = this.bySessionId.get(n.session_id)?.state;
+      const ct = st?.customTitle ?? null;
+      if (ct && ct !== n.name && ct !== n.claude_before) { clearName(this.opts.fleetDir, n.session_id); continue; }
+      nameOf.set(n.session_id, n);
+    }
+    this.names = [...nameOf.values()];
     for (const [file, t] of this.sessions) {
       const s = t.state;
       if (s.lastActivity === 0) continue;
@@ -321,7 +336,7 @@ export class FleetWatcher extends EventEmitter {
       sessions.push({
         sessionId: s.sessionId, file,
         project: s.cwd ? path.basename(s.cwd) : t.slug,
-        cwd: s.cwd, title: s.title, status, waitsOn: wait?.on ?? null, lastActivity: s.lastActivity, phaseSince: s.phaseSince,
+        cwd: s.cwd, title: nameOf.get(s.sessionId)?.name ?? s.title, claudeTitle: s.title, status, waitsOn: wait?.on ?? null, lastActivity: s.lastActivity, phaseSince: s.phaseSince,
         currentTool: s.currentTool, lastAssistantText: s.lastAssistantText, lastPrompt: s.lastPrompt,
         model: s.model, contextTokens: s.contextTokens, context, contextLevel: levelFor(context?.pct), interrupted: s.interrupted,
         midTurn: !s.ended && (s.phase === 'working' || !!s.permission), backgroundTasks: s.backgroundTasks,
@@ -351,11 +366,12 @@ export class FleetWatcher extends EventEmitter {
 
     const qs: QSession[] = sessions.map((v) => {
       const st = this.bySessionId.get(v.sessionId)?.state;
-      return { id: v.sessionId, name: v.title ?? v.project, aliases: [st?.agentName, st?.customTitle, st?.aiTitle].filter((x): x is string => !!x), status: v.status };
+      return { id: v.sessionId, name: v.title ?? v.project, aliases: [st?.title, st?.agentName, st?.customTitle, st?.aiTitle].filter((x): x is string => !!x), status: v.status };
     });
     const q = buildQueue(qs, this.waits, this.locks);
     for (const v of sessions) if (q.blocked.has(v.sessionId) && v.status !== 'ended') v.status = 'blocked';
-    return { at: now, sessions, tickets, limits: accountLimits(this.statusSnaps.values(), now), chains: q.chains, resources: q.resources };
+    return { at: now, sessions, tickets, limits: accountLimits(this.statusSnaps.values(), now), chains: q.chains, resources: q.resources,
+      names: this.names.map((n) => ({ sessionId: n.session_id, name: n.name, pending: n.claude === 'pending' })) };
   }
 
   private publish(now: number, force: boolean): void {
@@ -363,7 +379,7 @@ export class FleetWatcher extends EventEmitter {
     // Skip identical snapshots (ignoring time) so the renderer only redraws on change; a forced publish
     // still goes out so "since" labels and the stalled clock move.
     const key = JSON.stringify(snap.sessions.map((s) => [s.sessionId, s.status, s.liveness, s.lastActivity, s.title, s.currentTool, s.context?.tokens, s.context?.pct])) +
-      JSON.stringify(snap.tickets.map((t) => [t.key, t.kind, t.since])) + JSON.stringify(snap.limits) +
+      JSON.stringify(snap.tickets.map((t) => [t.key, t.kind, t.since])) + JSON.stringify(snap.limits) + JSON.stringify(snap.names) +
       JSON.stringify(snap.chains.map((c) => [c.from, c.verdict, c.steps.length])) + JSON.stringify(snap.resources.map((r) => [r.key, r.holderId, r.queue.length, r.stuck]));
     if (!force && key === this.lastSnapshotKey) return;
     const prev = this.lastSnapshotKey;

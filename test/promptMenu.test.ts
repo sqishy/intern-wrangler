@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseMenu } from '../src/core/promptMenu';
+import { inputBoxEmpty, parseMenu } from '../src/core/promptMenu';
 
 // The bottom of a real permission prompt (Claude Code 2.1.334, 2026-12-02, 97 columns, screen text from xterm).
 const REAL = [
@@ -38,4 +38,24 @@ describe('parseMenu', () => {
     expect(parseMenu(['> say hi', '', '● Hi there']))?.toBeNull();
     expect(parseMenu(['1. only one']))?.toBeNull();
   });
+});
+
+describe('inputBoxEmpty', () => {
+  // The bottom of a real idle screen (Claude Code 2.1.334, 2026-12-02, after /rename).
+  const IDLE = [
+    '❯ /rename two words here',
+    '  ⎿  Session renamed to: two words here',
+    '',
+    '─────────────────────────────────────── two words here ─',
+    '❯ ',
+    '────────────────────────────────────────────────────────',
+    '  week 84% used, resets Saturday 12pm',
+    '  ⏵⏵ auto mode on (shift+tab to cycle) · ← 1 agent',
+  ];
+  it('sees an empty box', () => expect(inputBoxEmpty(IDLE)).toBe(true));
+  it('sees a draft', () => expect(inputBoxEmpty(IDLE.map((l) => (l === '❯ ' ? '❯ half a thought' : l)))).toBe(false));
+  it('sees a draft of several rows', () => {
+    const l = [...IDLE]; l.splice(5, 0, '  second row'); expect(inputBoxEmpty(l)).toBe(false);
+  });
+  it('is unsure without a box', () => expect(inputBoxEmpty(REAL)).toBe(null));
 });
