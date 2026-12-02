@@ -21,4 +21,6 @@ Read `docs/DESIGN.md` and `TODO.md` before working. Commit after each change. Ad
   tickets; Close is only for when they fail to. No separate Ask / Answer buttons.
 - **Global changes need his OK.** Installing hooks or an MCP server into `~/.claude/settings.json` (or any global
   config) affects every session on the machine: build and test them locally, then ask before installing.
+- **No Windows notifications (toasts).** His words (2026-12-02): "I don't care about windows notifications. I hate them".
+  They are off for his account and stay off. The app signals with its taskbar flash and its own UI only.
 - No AskUserQuestion clickable prompts; plain-text numbered choices. Paths shown to him as `C:/...`.
