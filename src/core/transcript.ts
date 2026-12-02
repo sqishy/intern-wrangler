@@ -24,13 +24,15 @@ export interface SessionState {
   permission: { since: number; message: string } | null; // from a Notification hook
   ended: boolean; // SessionEnd hook seen, and no transcript line since
   endedAt: number;
+  model: string | null; // model of the newest real assistant message
+  contextTokens: number | null; // prompt size of the newest assistant message (input + cache read + cache write)
 }
 
 export function newSession(sessionId: string): SessionState {
   return {
     sessionId, cwd: null, title: null, aiTitle: null, customTitle: null, agentName: null,
     lastActivity: 0, lastLineAt: 0, phase: 'idle', phaseSince: 0, currentTool: null, lastAssistantText: null,
-    lastPrompt: null, endedInQuestion: false, interrupted: false, permission: null, ended: false, endedAt: 0,
+    lastPrompt: null, endedInQuestion: false, interrupted: false, permission: null, ended: false, endedAt: 0, model: null, contextTokens: null,
   };
 }
 
@@ -134,8 +136,13 @@ export function applyLine(s: SessionState, o: Record<string, unknown>, now: numb
     case 'assistant': {
       s.lastActivity = Math.max(s.lastActivity, at);
       if (s.permission && at >= s.permission.since) s.permission = null;
-      const msg = (o.message ?? {}) as { content?: unknown; stop_reason?: string | null; model?: string };
+      const msg = (o.message ?? {}) as { content?: unknown; stop_reason?: string | null; model?: string; usage?: Record<string, unknown> };
       const synthetic = msg.model === '<synthetic>' || o.isApiErrorMessage === true;
+      if (!synthetic && msg.usage) {
+        const n = (k: string) => (typeof msg.usage![k] === 'number' ? (msg.usage![k] as number) : 0);
+        s.contextTokens = n('input_tokens') + n('cache_read_input_tokens') + n('cache_creation_input_tokens');
+        if (msg.model) s.model = msg.model;
+      }
       const text = textOf(msg.content).trim();
       if (text && !synthetic) s.lastAssistantText = text;
       const tools = Array.isArray(msg.content)

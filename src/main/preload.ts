@@ -1,0 +1,23 @@
+// The renderer's only door to the main process.
+import { contextBridge, ipcRenderer } from 'electron';
+
+const on = (channel: string) => (cb: (...args: any[]) => void) => {
+  const h = (_e: unknown, ...args: any[]) => cb(...args);
+  ipcRenderer.on(channel, h);
+  return () => ipcRenderer.removeListener(channel, h);
+};
+
+contextBridge.exposeInMainWorld('ide', {
+  defaults: () => ipcRenderer.invoke('app:defaults'),
+  pickFolder: () => ipcRenderer.invoke('dialog:folder'),
+  fleet: () => ipcRenderer.invoke('fleet:get'),
+  onSnapshot: on('fleet:snapshot'),
+  onOpenTicket: on('ui:openTicket'),
+  spawn: (opts: { cwd?: string; resume?: string; cols?: number; rows?: number; extraArgs?: string[] }) => ipcRenderer.invoke('pty:spawn', opts),
+  write: (id: string, data: string) => ipcRenderer.send('pty:write', id, data),
+  resize: (id: string, cols: number, rows: number) => ipcRenderer.send('pty:resize', id, cols, rows),
+  kill: (id: string) => ipcRenderer.send('pty:kill', id),
+  onData: on('pty:data'),
+  onExit: on('pty:exit'),
+  log: (msg: string) => ipcRenderer.send('log', msg),
+});

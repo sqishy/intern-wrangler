@@ -46,6 +46,9 @@ export interface SessionView {
   currentTool: string | null;
   lastAssistantText: string | null;
   lastPrompt: string | null;
+  model: string | null;
+  contextTokens: number | null;
+  interrupted: boolean;
 }
 
 export interface Snapshot { at: number; sessions: SessionView[]; tickets: Ticket[] }
@@ -210,6 +213,7 @@ export class FleetWatcher extends EventEmitter {
         project: s.cwd ? path.basename(s.cwd) : t.slug,
         cwd: s.cwd, title: s.title, status, lastActivity: s.lastActivity, phaseSince: s.phaseSince,
         currentTool: s.currentTool, lastAssistantText: s.lastAssistantText, lastPrompt: s.lastPrompt,
+        model: s.model, contextTokens: s.contextTokens, interrupted: s.interrupted,
       });
       const tk = ticketFor(s);
       if (tk) tickets.push(tk);
@@ -223,7 +227,7 @@ export class FleetWatcher extends EventEmitter {
     const snap = this.snapshot(now);
     // Skip identical snapshots (ignoring time) so the renderer only redraws on change; a forced publish
     // still goes out so "since" labels and the stalled clock move.
-    const key = JSON.stringify(snap.sessions.map((s) => [s.sessionId, s.status, s.lastActivity, s.title, s.currentTool])) +
+    const key = JSON.stringify(snap.sessions.map((s) => [s.sessionId, s.status, s.lastActivity, s.title, s.currentTool, s.contextTokens])) +
       JSON.stringify(snap.tickets.map((t) => [t.sessionId, t.kind, t.since]));
     if (!force && key === this.lastSnapshotKey) return;
     const prev = this.lastSnapshotKey;

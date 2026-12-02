@@ -182,3 +182,11 @@ describe('endsInQuestion', () => {
     expect(questionLine('Pick one:\n  a. x\n  b. y')).toBe('Pick one:');
   });
 });
+
+describe('context size', () => {
+  it('takes the prompt size from the newest real assistant usage', () => {
+    const s = run([asst(1, [text('hi')], 'end_turn', { message: { model: 'claude-opus-5-5', role: 'assistant', content: [text('hi')], stop_reason: 'end_turn', usage: { input_tokens: 2, cache_read_input_tokens: 1000, cache_creation_input_tokens: 30, output_tokens: 50 } } })]);
+    expect(s.contextTokens).toBe(1032);
+    expect(s.model).toBe('claude-opus-5-5');
+  });
+});

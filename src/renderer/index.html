@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<title>Agent IDE</title>
+<link rel="stylesheet" href="xterm.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <div class="brand">
+      <h1>Agent IDE</h1>
+      <span id="session-count" class="muted"></span>
+      <div role="tablist" aria-label="Views" class="views">
+        <button type="button" role="tab" aria-selected="true" class="view on">Workspace</button>
+        <button type="button" role="tab" aria-selected="false" class="view" disabled title="Queue tab: build step 4">Queue</button>
+      </div>
+    </div>
+    <div id="summary" class="summary"></div>
+  </header>
+
+  <div class="work">
+    <aside class="status" aria-label="Status">
+      <h2>Status</h2>
+      <div id="status-list"></div>
+    </aside>
+
+    <section class="terminal" aria-label="Session terminal">
+      <div class="tabs" role="tablist" aria-label="Terminal tabs">
+        <span class="tabs-label">Terminal</span>
+        <div id="tab-strip" class="tab-strip"></div>
+        <button type="button" id="new-tab" class="new-tab" aria-label="New session" title="New session">+</button>
+      </div>
+      <form id="new-form" class="new-form" hidden>
+        <label for="new-cwd">Start claude in</label>
+        <input id="new-cwd" type="text" autocomplete="off" spellcheck="false">
+        <button type="button" id="new-browse">Browse</button>
+        <button type="submit" id="new-go" class="primary">Start</button>
+        <button type="button" id="new-cancel">Cancel</button>
+      </form>
+      <div id="cur-bar" class="cur-bar"></div>
+      <div id="term-host" class="term-host"></div>
+      <div id="readonly" class="readonly" hidden></div>
+    </section>
+
+    <section class="question" aria-label="Question" id="question"></section>
+
+    <aside class="waiting" aria-label="Waiting on you">
+      <div class="waiting-head">
+        <h2>Waiting on you <span id="inbox-count" class="amber"></span></h2>
+        <span class="muted small">longest first</span>
+      </div>
+      <div id="waiting-list"></div>
+    </aside>
+  </div>
+</div>
+<script src="renderer.js"></script>
+</body>
+</html>
