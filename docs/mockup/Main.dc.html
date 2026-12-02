@@ -1,0 +1,659 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Agent IDE</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#141517}
+a{color:#8ab4f8}a:hover{color:#b3cdfb}
+button,input{font-family:inherit}
+</style>
+</helmet>
+<div style="min-height: 100vh; box-sizing: border-box; display: flex; flex-direction: column; background: #141517; color: #e6e8eb; font-family: Inter, system-ui, sans-serif; font-size: 14px">
+
+  <header style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 20px; border-bottom: 1px solid #2a2d33; background: #1b1d21">
+    <div style="display: flex; align-items: baseline; gap: 12px">
+      <h1 style="margin: 0; font-size: 16px; font-weight: 700; letter-spacing: 0.2px">Agent IDE</h1>
+      <span style="color: #9ba1aa; font-size: 13px">{{ sessionCount }} sessions</span>
+      <div role="tablist" aria-label="Views" style="display: flex; gap: 4px; margin-left: 12px">
+        <sc-for list="{{ views }}" as="v" hint-placeholder-count="2">
+          <button type="button" role="tab" aria-selected="{{ v.selected }}" onClick="{{ v.pick }}" style="display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 14px; border-radius: 6px; border: 1px solid {{ v.border }}; background: {{ v.bg }}; color: {{ v.text }}; font-size: 13px; font-weight: 600; cursor: pointer">
+            {{ v.label }}
+            <sc-if value="{{ v.hasBadge }}" hint-placeholder-val="{{ false }}">
+              <span style="padding: 1px 7px; border-radius: 999px; background: #e06c9f; color: #1c0812; font-size: 11px; font-weight: 700">{{ v.badge }}</span>
+            </sc-if>
+          </button>
+        </sc-for>
+      </div>
+    </div>
+    <div style="display: flex; flex-wrap: wrap; gap: 8px">
+      <sc-for list="{{ summary }}" as="p" hint-placeholder-count="5">
+        <span style="display: flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: #23262b; font-size: 12px; color: #d4d7dc">
+          <span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: {{ p.color }}"></span>
+          <strong style="font-weight: 700">{{ p.count }}</strong> {{ p.label }}
+        </span>
+      </sc-for>
+    </div>
+  </header>
+
+  <sc-if value="{{ isWork }}" hint-placeholder-val="{{ true }}">
+  <div style="flex: 1 1 auto; display: flex; flex-wrap: wrap; align-items: stretch; min-height: 0">
+
+    <aside aria-label="Status" style="flex: 1 1 240px; box-sizing: border-box; border-right: 1px solid #2a2d33; background: #17191c; padding: 12px 10px; display: flex; flex-direction: column; gap: 4px">
+      <h2 style="margin: 4px 8px 8px; font-size: 11px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; color: #9ba1aa">Status</h2>
+      <sc-for list="{{ sessionsV }}" as="s" hint-placeholder-count="7">
+        <button type="button" onClick="{{ s.select }}" aria-pressed="{{ s.selected }}" style="display: flex; gap: 10px; align-items: flex-start; width: 100%; text-align: left; padding: 10px; border: 0; border-radius: 8px; cursor: pointer; color: inherit; background: {{ s.rowBg }}">
+          <span aria-hidden="true" style="flex: 0 0 auto; width: 10px; height: 10px; margin-top: 4px; border-radius: 50%; background: {{ s.color }}"></span>
+          <span style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+            <span style="display: flex; justify-content: space-between; gap: 8px">
+              <span style="font-weight: 600; font-family: 'JetBrains Mono', monospace; font-size: 13px">{{ s.name }}</span>
+              <span style="color: #9ba1aa; font-size: 12px">{{ s.since }}</span>
+            </span>
+            <span style="font-size: 12px; font-weight: 600; color: {{ s.color }}">{{ s.label }}</span>
+            <span style="font-size: 12px; color: #aeb3bb; line-height: 1.4">{{ s.detail }}</span>
+          </span>
+        </button>
+      </sc-for>
+    </aside>
+
+    <section aria-label="Session terminal" style="flex: 999 1 300px; min-width: 0; display: flex; flex-direction: column; background: #101113">
+      <div role="tablist" aria-label="Terminal tabs" style="display: flex; align-items: stretch; gap: 2px; padding: 6px 8px 0; background: #1b1d21; border-bottom: 1px solid #2a2d33; overflow-x: auto">
+        <span style="align-self: center; padding: 0 10px 6px 4px; font-size: 13px; color: #c9ccd1">Terminal</span>
+        <sc-for list="{{ sessionsV }}" as="s" hint-placeholder-count="7">
+          <button type="button" role="tab" aria-selected="{{ s.selected }}" aria-label="{{ s.tabLabel }}" onClick="{{ s.select }}" style="display: flex; align-items: center; gap: 7px; padding: 6px 10px; margin-bottom: -1px; border-radius: 6px 6px 0 0; cursor: pointer; white-space: nowrap; font-size: 13px; color: {{ s.tabText }}; background: {{ s.tabBg }}; border: 1px solid {{ s.tabBorder }}; border-bottom-color: {{ s.tabBottom }}">
+            <span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: {{ s.color }}"></span>
+            {{ s.name }}
+            <sc-if value="{{ s.isYou }}" hint-placeholder-val="{{ false }}">
+              <span aria-hidden="true" style="padding: 0 6px; border-radius: 999px; background: #f5a04a; color: #1a1204; font-size: 11px; font-weight: 700">?</span>
+            </sc-if>
+            <svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10" style="margin-left: 2px; opacity: 0.6"><path d="M2 2l6 6M8 2l-6 6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"></path></svg>
+          </button>
+        </sc-for>
+      </div>
+
+      <div style="padding: 10px 16px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; border-bottom: 1px solid #22252a; font-size: 12px; color: #aeb3bb">
+        <span style="display: flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: {{ cur.color }}"></span><strong style="color: {{ cur.color }}">{{ cur.label }}</strong></span>
+        <span style="font-family: 'JetBrains Mono', monospace">{{ cur.project }}</span>
+        <span>{{ cur.detail }}</span>
+      </div>
+
+      <div aria-live="polite" style="flex: 1 1 auto; min-height: 300px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; font-family: 'JetBrains Mono', monospace; font-size: 13px; line-height: 1.55; overflow-y: auto">
+        <sc-for list="{{ lines }}" as="l" hint-placeholder-count="6">
+          <div style="white-space: pre-wrap; color: {{ l.color }}; font-weight: {{ l.weight }}">{{ l.t }}</div>
+        </sc-for>
+      </div>
+
+      <form onSubmit="{{ termSend }}" style="display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid #22252a; background: #15171a">
+        <label for="term-input" style="align-self: center; font-family: 'JetBrains Mono', monospace; color: #8ab4f8">&gt;</label>
+        <input id="term-input" type="text" value="{{ termDraft }}" onChange="{{ onTermDraft }}" placeholder="{{ termPlaceholder }}" autocomplete="off" style="flex: 1 1 auto; min-width: 0; padding: 10px 12px; border-radius: 6px; border: 1px solid #2f333a; background: #101113; color: #e6e8eb; font-family: 'JetBrains Mono', monospace; font-size: 13px">
+        <button type="submit" style="padding: 0 16px; min-height: 44px; border: 0; border-radius: 6px; background: #2b3b55; color: #e6e8eb; font-weight: 600; cursor: pointer">Send</button>
+      </form>
+    </section>
+
+    <button type="button" aria-label="Resize the question pane: drag, or use the left and right arrow keys" title="Drag to resize" onPointerDown="{{ dragStart }}" onPointerMove="{{ dragMove }}" onPointerUp="{{ dragEnd }}" onKeyDown="{{ dragKey }}" style="flex: 0 0 10px; align-self: stretch; padding: 0; border: 0; border-left: 1px solid #2a2d33; background: {{ handleBg }}; cursor: col-resize; display: flex; align-items: center; justify-content: center; touch-action: none">
+      <svg aria-hidden="true" width="4" height="28" viewBox="0 0 4 28"><circle cx="2" cy="4" r="1.5" fill="#7d838c"></circle><circle cx="2" cy="11" r="1.5" fill="#7d838c"></circle><circle cx="2" cy="18" r="1.5" fill="#7d838c"></circle><circle cx="2" cy="25" r="1.5" fill="#7d838c"></circle></svg>
+    </button>
+
+    <section aria-label="Question" style="flex: 0 1 {{ qW }}px; box-sizing: border-box; min-width: 0; display: flex; flex-direction: column; background: #121316; border-left: 1px solid #2a2d33">
+      <sc-if value="{{ inboxEmpty }}" hint-placeholder-val="{{ false }}">
+        <div style="margin: 24px; padding: 28px; border-radius: 10px; border: 1px dashed #3a3e45; text-align: center; color: #aeb3bb; font-size: 15px">Nothing is waiting on you.</div>
+      </sc-if>
+
+      <sc-for list="{{ openCards }}" as="c" hint-placeholder-count="1">
+        <div style="flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0">
+          <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 10px 16px; background: #1b1d21; border-bottom: 1px solid #2a2d33">
+            <span aria-hidden="true" style="width: 9px; height: 9px; border-radius: 50%; background: {{ c.color }}"></span>
+            <span style="font-family: 'JetBrains Mono', monospace; font-size: 14px; font-weight: 700">{{ c.session }}</span>
+            <span style="padding: 2px 8px; border-radius: 999px; background: #2a2d33; font-size: 11px; font-weight: 600; color: #d4d7dc">{{ c.kindLabel }}</span>
+            <span style="font-size: 12px; color: #9ba1aa">waiting {{ c.waited }}</span>
+            <button type="button" onClick="{{ c.open }}" style="margin-left: auto; padding: 0; border: 0; background: transparent; color: #8ab4f8; font-size: 12px; cursor: pointer; text-decoration: underline">show the whole session</button>
+          </div>
+
+          <div style="padding: 14px 18px 4px">
+            <h2 style="margin: 0; font-size: 20px; font-weight: 700; line-height: 1.3">{{ c.title }}</h2>
+            <p style="margin: 6px 0 0; font-size: 12px; color: #9ba1aa">Connected to {{ c.session }} through {{ relayLabel }}</p>
+          </div>
+
+          <div aria-live="polite" style="flex: 1 1 auto; min-height: 260px; padding: 12px 18px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto">
+            <sc-for list="{{ c.thread }}" as="l" hint-placeholder-count="4">
+              <div style="white-space: pre-wrap; font-family: {{ l.font }}; font-size: {{ l.size }}; line-height: 1.55; color: {{ l.color }}; font-weight: {{ l.weight }}; background: {{ l.bg }}; border-left: 3px solid {{ l.bar }}; padding: {{ l.pad }}; border-radius: 4px">{{ l.t }}</div>
+            </sc-for>
+          </div>
+
+          <sc-if value="{{ c.closed }}" hint-placeholder-val="{{ false }}">
+            <div role="status" style="margin: 0 18px 18px; padding: 12px 14px; border-radius: 6px; background: #17261f; border-left: 3px solid #4ec98a; color: #d4f0e2; font-size: 14px">Closed by {{ c.session }}. It took your message as the answer and carried on.</div>
+          </sc-if>
+
+          <sc-if value="{{ c.isPermission }}" hint-placeholder-val="{{ false }}">
+            <div style="padding: 14px 18px 18px; border-top: 1px solid #22252a; display: flex; flex-direction: column; gap: 10px">
+              <p style="margin: 0; font-size: 15px; color: #c9ccd1; line-height: 1.5">A permission prompt has to be answered in its own tab: a message can't press Allow, and the session can't read messages until it's answered.</p>
+              <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px">
+                <button type="button" onClick="{{ c.open }}" style="min-height: 44px; padding: 0 18px; border: 0; border-radius: 6px; background: #f5a04a; color: #1a1204; font-weight: 700; cursor: pointer">Open the {{ c.session }} tab</button>
+                <button type="button" onClick="{{ c.close }}" aria-label="Close this question yourself" title="For when the agent did not close it" style="min-height: 44px; padding: 0 16px; border-radius: 6px; border: 1px solid #4b5059; background: transparent; color: #c9ccd1; font-weight: 600; cursor: pointer">Close</button>
+              </div>
+            </div>
+          </sc-if>
+
+          <sc-if value="{{ c.canTalk }}" hint-placeholder-val="{{ true }}">
+            <div style="padding: 12px 18px 16px; border-top: 1px solid #22252a; background: #15171a; display: flex; flex-direction: column; gap: 10px">
+              <sc-if value="{{ c.hasOpts }}" hint-placeholder-val="{{ true }}">
+                <div style="display: flex; flex-wrap: wrap; gap: 6px">
+                  <sc-for list="{{ c.opts }}" as="o" hint-placeholder-count="3">
+                    <button type="button" onClick="{{ o.pick }}" style="text-align: left; min-height: 40px; padding: 8px 12px; border-radius: 6px; border: 1px solid #343840; background: {{ o.bg }}; color: #e6e8eb; font-size: 14px; cursor: pointer">{{ o.text }}</button>
+                  </sc-for>
+                </div>
+              </sc-if>
+              <form onSubmit="{{ c.send }}" style="display: flex; flex-direction: column; gap: 8px">
+                <label for="{{ c.inputId }}" style="font-size: 13px; color: #aeb3bb">Message {{ c.session }}: ask about it or answer it</label>
+                <input id="{{ c.inputId }}" type="text" value="{{ c.draft }}" onChange="{{ c.onDraft }}" autocomplete="off" placeholder="{{ c.placeholder }}" style="padding: 12px 14px; border-radius: 6px; border: 1px solid #343840; background: #101113; color: #e6e8eb; font-size: 15px">
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px">
+                  <button type="submit" disabled="{{ c.empty }}" style="min-height: 44px; padding: 0 22px; border: 0; border-radius: 6px; background: #f5a04a; color: #1a1204; font-weight: 700; cursor: pointer; opacity: {{ c.sendOpacity }}">Send</button>
+                  <button type="button" onClick="{{ c.close }}" aria-label="Close this question yourself" title="For when the agent did not close it" style="min-height: 44px; padding: 0 16px; border-radius: 6px; border: 1px solid #4b5059; background: transparent; color: #c9ccd1; font-weight: 600; cursor: pointer">Close</button>
+                </div>
+              </form>
+            </div>
+          </sc-if>
+        </div>
+      </sc-for>
+    </section>
+
+    <aside aria-label="Waiting on you" style="flex: 1 1 250px; box-sizing: border-box; border-left: 1px solid #2a2d33; background: #17191c; padding: 12px 10px; display: flex; flex-direction: column; gap: 4px">
+      <div style="margin: 4px 8px 8px; display: flex; justify-content: space-between; align-items: baseline; gap: 8px">
+        <h2 style="margin: 0; font-size: 11px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; color: #9ba1aa">Waiting on you <span style="color: #f5a04a">{{ inboxCount }}</span></h2>
+        <span style="font-size: 11px; color: #9ba1aa">longest first</span>
+      </div>
+      <sc-for list="{{ waitingV }}" as="c" hint-placeholder-count="4">
+        <button type="button" onClick="{{ c.select }}" aria-pressed="{{ c.isOpen }}" style="display: flex; gap: 10px; align-items: flex-start; width: 100%; text-align: left; padding: 10px; border: 0; border-radius: 8px; cursor: pointer; color: inherit; background: {{ c.rowBg }}; box-shadow: inset 3px 0 0 {{ c.rowBar }}">
+          <span aria-hidden="true" style="flex: 0 0 auto; width: 10px; height: 10px; margin-top: 4px; border-radius: 50%; background: {{ c.color }}"></span>
+          <span style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px">
+            <span style="display: flex; justify-content: space-between; gap: 8px">
+              <span style="font-weight: 600; font-family: 'JetBrains Mono', monospace; font-size: 13px">{{ c.session }}</span>
+              <span style="color: #9ba1aa; font-size: 12px">{{ c.waited }}</span>
+            </span>
+            <span style="font-size: 12px; font-weight: 600; color: #f5a04a">{{ c.kindLabel }}</span>
+            <span style="font-size: 13px; color: #d4d7dc; line-height: 1.4">{{ c.title }}</span>
+            <sc-if value="{{ c.talking }}" hint-placeholder-val="{{ false }}">
+              <span style="font-size: 11px; color: #8ab4f8">talking it over</span>
+            </sc-if>
+          </span>
+        </button>
+      </sc-for>
+
+      <sc-if value="{{ logAny }}" hint-placeholder-val="{{ false }}">
+        <div style="margin-top: 8px; padding: 10px 8px 0; border-top: 1px solid #2a2d33; display: flex; flex-direction: column; gap: 4px">
+          <h3 style="margin: 0; font-size: 11px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; color: #9ba1aa">Sent</h3>
+          <sc-for list="{{ log }}" as="g" hint-placeholder-count="2">
+            <p style="margin: 0; font-size: 12px; color: #aeb3bb; line-height: 1.45">{{ g.t }}</p>
+          </sc-for>
+        </div>
+      </sc-if>
+    </aside>
+  </div>
+  </sc-if>
+
+  <sc-if value="{{ isQueue }}" hint-placeholder-val="{{ false }}">
+  <div style="flex: 1 1 auto; box-sizing: border-box; width: 100%; max-width: 1400px; padding: 24px 28px 40px; display: flex; flex-direction: column; gap: 28px">
+
+    <div style="display: flex; flex-wrap: wrap; gap: 10px">
+      <sc-for list="{{ qSummary }}" as="q" hint-placeholder-count="3">
+        <div style="display: flex; align-items: baseline; gap: 8px; padding: 12px 16px; border-radius: 10px; background: #1b1d21; border: 1px solid #2a2d33">
+          <strong style="font-size: 22px; color: {{ q.color }}">{{ q.count }}</strong>
+          <span style="font-size: 14px; color: #c9ccd1">{{ q.label }}</span>
+        </div>
+      </sc-for>
+    </div>
+
+    <section aria-label="Waiting chains" style="display: flex; flex-direction: column; gap: 10px">
+      <div>
+        <h2 style="margin: 0; font-size: 18px; font-weight: 700">Who is waiting on whom</h2>
+        <p style="margin: 4px 0 0; font-size: 13px; color: #9ba1aa">Each waiting agent, followed to the end of its line. Blocked lines come first.</p>
+      </div>
+      <sc-for list="{{ chains }}" as="ch" hint-placeholder-count="5">
+        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 8px; padding: 12px 14px; border-radius: 10px; background: #1b1d21; border: 1px solid #2a2d33; box-shadow: inset 4px 0 0 {{ ch.color }}">
+          <sc-for list="{{ ch.steps }}" as="st" hint-placeholder-count="3">
+            <sc-if value="{{ st.hasEdge }}" hint-placeholder-val="{{ false }}">
+              <span style="font-size: 13px; color: #9ba1aa">&#8594; {{ st.edge }} &#8594;</span>
+            </sc-if>
+            <span style="display: flex; align-items: center; gap: 7px; padding: 5px 10px; border-radius: 999px; background: #23262b">
+              <span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: {{ st.color }}"></span>
+              <span style="font-family: 'JetBrains Mono', monospace; font-size: 13px; font-weight: 600">{{ st.name }}</span>
+              <span style="font-size: 12px; color: {{ st.color }}">{{ st.label }}</span>
+            </span>
+          </sc-for>
+          <span style="margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+            <span style="font-size: 12px; color: #9ba1aa">waiting {{ ch.waited }}</span>
+            <strong style="font-size: 13px; color: {{ ch.color }}">{{ ch.verdict }}</strong>
+            <sc-if value="{{ ch.hasAction }}" hint-placeholder-val="{{ false }}">
+              <button type="button" onClick="{{ ch.action }}" style="min-height: 36px; padding: 0 14px; border-radius: 6px; border: 0; background: {{ ch.color }}; color: #16110a; font-weight: 700; cursor: pointer">{{ ch.actionLabel }}</button>
+            </sc-if>
+          </span>
+        </div>
+      </sc-for>
+    </section>
+
+    <section aria-label="Resources" style="display: flex; flex-direction: column; gap: 10px">
+      <div>
+        <h2 style="margin: 0; font-size: 18px; font-weight: 700">Resources</h2>
+        <p style="margin: 4px 0 0; font-size: 13px; color: #9ba1aa">Things only one agent can use at a time: who has it, and who is in line.</p>
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px">
+        <sc-for list="{{ resV }}" as="r" hint-placeholder-count="4">
+          <article style="padding: 16px; border-radius: 10px; background: #1b1d21; border: 1px solid {{ r.border }}; display: flex; flex-direction: column; gap: 12px">
+            <div>
+              <h3 style="margin: 0; font-size: 16px; font-weight: 700">{{ r.name }}</h3>
+              <p style="margin: 2px 0 0; font-size: 12px; color: #9ba1aa; font-family: 'JetBrains Mono', monospace">{{ r.sub }}</p>
+            </div>
+            <sc-if value="{{ r.held }}" hint-placeholder-val="{{ true }}">
+              <div style="display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: 8px; background: #23262b">
+                <span style="font-size: 11px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; color: #9ba1aa">Held by</span>
+                <span style="display: flex; align-items: center; gap: 8px">
+                  <span aria-hidden="true" style="width: 9px; height: 9px; border-radius: 50%; background: {{ r.holderColor }}"></span>
+                  <span style="font-family: 'JetBrains Mono', monospace; font-size: 14px; font-weight: 600">{{ r.holder }}</span>
+                  <span style="font-size: 12px; color: {{ r.holderColor }}">{{ r.holderLabel }}</span>
+                  <span style="margin-left: auto; font-size: 12px; color: #9ba1aa">{{ r.since }}</span>
+                </span>
+                <span style="font-size: 13px; color: #c9ccd1">{{ r.doing }}</span>
+              </div>
+            </sc-if>
+            <sc-if value="{{ r.free }}" hint-placeholder-val="{{ false }}">
+              <div style="padding: 10px 12px; border-radius: 8px; background: #17261f; color: #bfe8d3; font-size: 13px">Free</div>
+            </sc-if>
+            <sc-if value="{{ r.stuck }}" hint-placeholder-val="{{ false }}">
+              <p style="margin: 0; padding: 8px 10px; border-radius: 6px; background: #2a1a22; color: #f3c3d8; font-size: 13px; line-height: 1.45">Everyone in this line is stuck until {{ r.holder }} moves.</p>
+            </sc-if>
+            <div style="display: flex; flex-direction: column; gap: 6px">
+              <span style="font-size: 11px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; color: #9ba1aa">In line</span>
+              <sc-if value="{{ r.noQueue }}" hint-placeholder-val="{{ false }}">
+                <span style="font-size: 13px; color: #9ba1aa">No one waiting</span>
+              </sc-if>
+              <sc-for list="{{ r.queue }}" as="w" hint-placeholder-count="1">
+                <div style="display: flex; align-items: center; gap: 8px; font-size: 13px">
+                  <span style="width: 18px; color: #9ba1aa">{{ w.pos }}.</span>
+                  <span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: {{ w.color }}"></span>
+                  <span style="font-family: 'JetBrains Mono', monospace; font-weight: 600">{{ w.name }}</span>
+                  <span style="color: #aeb3bb">{{ w.wants }}</span>
+                  <span style="margin-left: auto; color: #9ba1aa; font-size: 12px">{{ w.waited }}</span>
+                </div>
+              </sc-for>
+            </div>
+          </article>
+        </sc-for>
+      </div>
+    </section>
+  </div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"relay":{"editor":"enum","options":["haiku","direct"],"default":"haiku"},"$preview":{"width":1440,"height":900}}'>
+var STATES = {
+  working: { label: 'Working', color: '#4ec98a' },
+  you: { label: 'Waiting on you', color: '#f5a04a' },
+  other: { label: 'Waiting on something else', color: '#6aa8f0' },
+  finished: { label: 'Finished', color: '#a3a8b0' },
+  stalled: { label: 'Stalled', color: '#ef6b5f' },
+  blocked: { label: 'Blocked', color: '#e06c9f' }
+};
+var LINE = {
+  you: { color: '#e6e8eb', weight: 700 },
+  agent: { color: '#c9ccd1', weight: 400 },
+  tool: { color: '#8b929c', weight: 400 },
+  ask: { color: '#f5a04a', weight: 500 },
+  relay: { color: '#f5b36b', weight: 500 }
+};
+var MONO = "'JetBrains Mono', monospace";
+var SANS = 'Inter, system-ui, sans-serif';
+var THREAD = {
+  tool: { font: MONO, size: '12px', color: '#8b929c', weight: 400, bg: 'transparent', bar: 'transparent', pad: '0' },
+  agent: { font: SANS, size: '15px', color: '#d4d7dc', weight: 400, bg: 'transparent', bar: 'transparent', pad: '0' },
+  ask: { font: SANS, size: '16px', color: '#f3f4f6', weight: 500, bg: '#2a2117', bar: '#f5a04a', pad: '12px 14px' },
+  you: { font: SANS, size: '15px', color: '#e6e8eb', weight: 600, bg: '#1d2533', bar: '#4a7bd0', pad: '10px 14px' },
+  reply: { font: SANS, size: '15px', color: '#d4d7dc', weight: 400, bg: '#1b1d21', bar: '#6b7280', pad: '10px 14px' }
+};
+
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = {
+      view: 'workspace',
+      selected: 'kitbash',
+      openCard: 'c1',
+      qW: 540,
+      drag: null,
+      drafts: {},
+      threads: {},
+      termDraft: '',
+      log: [],
+      sessions: [
+        { id: 'kitbash', state: 'you', since: '14m', project: 'cobblemon-adventure-world', detail: 'Asked: inn roof overhang, 1 or 2 blocks?', lines: [
+          { k: 'you', t: '> remake the plains inn with the house frame' },
+          { k: 'tool', t: '● Read Blender/kit/plains/install_remakes.py' },
+          { k: 'tool', t: '● Blender: built inn_v2 in Dauit_Buildings_kitbash.blend, row 40' },
+          { k: 'agent', t: 'The inn is up. From the road it reads heavy because the eaves only stick out 1 block, like the houses.' },
+          { k: 'ask', t: 'Which overhang do you want?\n  a. 1 block, match the houses\n  b. 2 blocks on the inn only\n  c. Show me both in Blender' } ] },
+        { id: 'islands', state: 'working', since: '2m', project: 'cobblemon-adventure-world', detail: 'Running stamps.py: island 3 of 7', lines: [
+          { k: 'you', t: '> compile the island stamps and check them' },
+          { k: 'tool', t: '● Bash: python terrain/worldgen/stamps.py --dry-run islands' },
+          { k: 'tool', t: '  island 1 ok · island 2 ok · island 3 …' } ] },
+        { id: 'map', state: 'you', since: '6m', project: 'cobblemon-adventure-world', detail: 'Permission: run update.py', lines: [
+          { k: 'you', t: '> render map v32' },
+          { k: 'agent', t: 'I need to regenerate the changed chunks first.' },
+          { k: 'ask', t: 'Allow Bash: python terrain/worldgen/update.py --region islands ?  (y/n)' } ] },
+        { id: 'story', state: 'other', since: '1m', project: 'dauit-story', waitsOn: { type: 'job', what: 'gradlew test' }, detail: 'Waiting on: gradlew test (background)', lines: [
+          { k: 'you', t: '> pick up the story engine work' },
+          { k: 'tool', t: '● Bash (background): ./gradlew test --rerun-tasks' },
+          { k: 'agent', t: 'Tests are running, about 2 minutes. I will read HANDOVER.md when they finish.' } ] },
+        { id: 'castle', state: 'finished', since: '22m', project: 'cobblemon-adventure-world', detail: 'Done: direction 25, guard out of the throne room', lines: [
+          { k: 'agent', t: 'Direction 25 is in: no guard in the throne room. Fights re-balanced, routes re-run, 3 pictures saved.' } ] },
+        { id: 'roads', state: 'stalled', since: '11m', project: 'cobblemon-adventure-world', detail: 'No output for 11 min while working', lines: [
+          { k: 'tool', t: '● Bash: python terrain/roads/plan.py --all' },
+          { k: 'tool', t: '  (no output for 11 min)' } ] },
+        { id: 'fma-deck', state: 'you', since: '3m', project: 'fma-mtg', detail: 'Asked: sideboard plan against aggro', lines: [
+          { k: 'agent', t: 'Against fast aggro the list has 3 sweepers and no lifegain.' },
+          { k: 'ask', t: 'Swap two combo pieces for lifegain, or keep the combo and add a fourth sweeper?' } ] },
+        { id: 'hamlets', state: 'other', since: '9m', project: 'cobblemon-adventure-world', waitsOn: { type: 'resource', id: 'blender', wants: 'install 6 hamlet pieces' }, detail: 'Waiting on: Blender (held by kitbash)', lines: [
+          { k: 'agent', t: 'The hamlet pieces are ready to install. Blender is busy: kitbash has the kitbash file open. Waiting for it.' } ] },
+        { id: 'solcruz', state: 'other', since: '4m', project: 'cobblemon-adventure-world', waitsOn: { type: 'resource', id: 'world', wants: 'stamp check for Solcruz' }, detail: 'Waiting on: world save (held by islands)', lines: [
+          { k: 'agent', t: 'The Solcruz stamp is compiled. islands has the world save; I am next in line.' } ] },
+        { id: 'atlas', state: 'other', since: '5m', project: 'pokedex', waitsOn: { type: 'agent', id: 'map', why: 'the map v32 render' }, detail: 'Waiting on: map v32 render (map)', lines: [
+          { k: 'agent', t: 'The atlas page needs map v32. Waiting for the map session to render it.' } ] },
+        { id: 'rails', state: 'other', since: '8m', project: 'cobblemon-adventure-world', waitsOn: { type: 'agent', id: 'roads', why: 'the road plan' }, detail: 'Waiting on: road plan (roads)', lines: [
+          { k: 'agent', t: 'Rails follow the road plan. Waiting for roads to finish plan.py.' } ] }
+      ],
+      resources: [
+        { id: 'world', name: 'World save', sub: 'cobblemon_adventure', holder: 'islands', doing: 'Compiling and checking the island stamps', since: '2m' },
+        { id: 'blender', name: 'Blender', sub: 'your open session \u00b7 Dauit_Buildings_kitbash.blend', holder: 'kitbash', doing: 'Has the inn open; asked you about the overhang', since: '14m' },
+        { id: 'gradle', name: 'Gradle', sub: 'dauit-story build', holder: 'story', doing: 'Running the test suite', since: '1m' },
+        { id: 'server', name: 'Test server', sub: 'localhost:25565', holder: null, doing: '', since: '' }
+      ],
+      cards: [
+        { id: 'c1', session: 'kitbash', kind: 'decision', waited: '14m', title: 'Inn roof overhang',
+          context: [
+            { k: 'tool', t: '● Blender: built inn_v2 in Dauit_Buildings_kitbash.blend, row 40' },
+            { k: 'agent', t: 'The inn is up. From the road it reads heavy: the eaves stick out 1 block, like the houses. 2 blocks would give deeper shade and mark it as the inn from far off.' },
+            { k: 'ask', t: 'Which overhang do you want?' } ],
+          options: ['a. 1 block, match the houses', 'b. 2 blocks on the inn only', 'c. Show me both in Blender'],
+          reply: 'The houses are 5 wide and the inn is 9 wide and 2 storeys, so at 1 block its roof looks like a lid. 2 blocks needs one new eave piece; the rest of the set stays as it is.' },
+        { id: 'c2', session: 'map', kind: 'permission', waited: '6m', title: 'Permission to run a command',
+          context: [
+            { k: 'agent', t: 'I need to regenerate the changed chunks before rendering map v32.' },
+            { k: 'ask', t: 'Allow Bash: python terrain/worldgen/update.py --region islands' } ] },
+        { id: 'c3', session: 'fma-deck', kind: 'decision', waited: '3m', title: 'Sideboard plan against aggro',
+          context: [
+            { k: 'agent', t: 'Against fast aggro the list has 3 sweepers and no lifegain.' },
+            { k: 'ask', t: 'Swap two combo pieces for lifegain, or keep the combo and add a fourth sweeper?' } ],
+          options: ['a. Two lifegain cards', 'b. A fourth sweeper', 'c. Leave it as is'],
+          reply: 'The two I would cut are the slowest combo pieces. The combo still has both of its other parts, so it only gets slower, not weaker.' },
+        { id: 'c4', session: 'castle', kind: 'review', waited: '22m', title: 'Finished: direction 25',
+          context: [
+            { k: 'agent', t: 'Direction 25 is in: no guard in the throne room. Fights re-balanced, routes re-run.' },
+            { k: 'ask', t: '3 pictures and the encounters.json diff are ready for you to look at.' } ],
+          reply: 'I moved the guard to the antechamber instead of deleting it, so the number of fights on the route stays the same.' }
+      ]
+    };
+  }
+
+  relayIsHaiku() { return (this.props.relay ?? 'haiku') === 'haiku'; }
+
+  answer(sessionId, cardTitle, text, viaInbox) {
+    var haiku = this.relayIsHaiku();
+    var line = viaInbox
+      ? { k: 'relay', t: haiku ? '[relay from inbox] You asked: "' + cardTitle + '". His answer: ' + text : '[message from inbox] ' + text }
+      : { k: 'you', t: '> ' + text };
+    var note = viaInbox
+      ? (haiku ? 'Haiku relay passed your answer to ' + sessionId + ', with the question it answers.' : 'Sent to ' + sessionId + ' with SendMessage.')
+      : 'Answered ' + sessionId + ' in its tab; it left the queue.';
+    this.setState(function (s) {
+      return {
+        cards: s.cards.filter(function (c) { return !(c.session === sessionId && c.kind !== 'review'); }),
+        sessions: s.sessions.map(function (x) {
+          if (x.id !== sessionId) return x;
+          return Object.assign({}, x, { state: 'working', since: 'now', detail: 'Working on your answer', lines: x.lines.concat([line, { k: 'agent', t: 'Got it. Carrying on.' }]) });
+        }),
+        log: [{ t: note }].concat(s.log).slice(0, 4)
+      };
+    });
+  }
+
+  renderVals() {
+    var self = this;
+    var st = this.state;
+    var byId = {};
+    st.sessions.forEach(function (x) { byId[x.id] = x; });
+
+    var resById = {};
+    st.resources.forEach(function (r) { resById[r.id] = r; });
+
+    // Follow each waiting agent to the end of its line.
+    var chainFor = function (id) {
+      var steps = [], seen = {}, cur = byId[id], edge = null;
+      while (cur) {
+        if (seen[cur.id]) return { steps: steps, verdict: 'deadlock', root: cur };
+        seen[cur.id] = true;
+        steps.push({ sess: cur, edge: edge });
+        var w = cur.state === 'other' ? cur.waitsOn : null;
+        if (!w) break;
+        if (w.type === 'job') { steps.push({ job: w.what, edge: 'waits for its own' }); return { steps: steps, verdict: 'moving', root: cur }; }
+        if (w.type === 'resource') {
+          var r = resById[w.id];
+          if (!r || !r.holder) return { steps: steps, verdict: 'moving', root: cur };
+          edge = 'waits for ' + r.name + ', held by'; cur = byId[r.holder]; continue;
+        }
+        edge = 'waits for ' + w.why + ' from'; cur = byId[w.id];
+      }
+      var root = steps[steps.length - 1].sess;
+      var v = root.state === 'you' ? 'you' : root.state === 'stalled' ? 'stalled' : 'moving';
+      return { steps: steps, verdict: v, root: root };
+    };
+    var chainOf = {};
+    st.sessions.forEach(function (x) { if (x.state === 'other') chainOf[x.id] = chainFor(x.id); });
+    var shown = function (x) {
+      var c = chainOf[x.id];
+      return c && c.verdict !== 'moving' ? 'blocked' : x.state;
+    };
+
+    var sessionsV = st.sessions.map(function (x) {
+      var meta = STATES[shown(x)];
+      var sel = x.id === st.selected;
+      return {
+        id: x.id, name: x.id, since: x.since, detail: x.detail,
+        label: meta.label, color: meta.color, selected: sel,
+        isYou: x.state === 'you',
+        tabLabel: x.id + ', ' + meta.label.toLowerCase(),
+        rowBg: sel ? '#262a31' : 'transparent',
+        tabBg: sel ? '#2b3b55' : 'transparent',
+        tabBorder: sel ? '#4a7bd0' : 'transparent',
+        tabBottom: sel ? '#2b3b55' : 'transparent',
+        tabText: sel ? '#ffffff' : '#c9ccd1',
+        select: function () { self.setState({ selected: x.id }); }
+      };
+    });
+
+    var summary = ['you', 'working', 'other', 'blocked', 'stalled', 'finished'].map(function (k) {
+      return { label: STATES[k].label, color: STATES[k].color, count: st.sessions.filter(function (x) { return shown(x) === k; }).length };
+    }).filter(function (p) { return p.count > 0; });
+
+    var curS = byId[st.selected];
+    var curMeta = STATES[shown(curS)];
+    var cur = { color: curMeta.color, label: curMeta.label, project: curS.project, detail: curS.detail };
+    var lines = curS.lines.map(function (l) { return { t: l.t, color: LINE[l.k].color, weight: LINE[l.k].weight }; });
+
+    var openList = st.cards.filter(function (c) { return !c.closed; });
+    var openId = st.cards.some(function (c) { return c.id === st.openCard; }) ? st.openCard : (openList[0] ? openList[0].id : null);
+    var kindLabels = { decision: 'Decision', permission: 'Permission', review: 'Review' };
+    var cardsV = st.cards.map(function (c) {
+      var draft = st.drafts[c.id] || '';
+      var meta = STATES[shown(byId[c.session])];
+      var extra = st.threads[c.id] || [];
+      var thread = c.context.concat(extra).map(function (l) {
+        var m = THREAD[l.k];
+        return { t: l.t, font: m.font, size: m.size, color: m.color, weight: m.weight, bg: m.bg, bar: m.bar, pad: m.pad };
+      });
+      var isOpen = c.id === openId;
+      var setDraft = function (v) { self.setState(function (s) { var d = Object.assign({}, s.drafts); d[c.id] = v; return { drafts: d }; }); };
+      return {
+        id: c.id, session: c.session, waited: c.waited, title: c.title,
+        kindLabel: kindLabels[c.kind], color: meta.color,
+        isOpen: isOpen, talking: extra.length > 0,
+        rowBg: isOpen ? '#262a31' : 'transparent',
+        rowBar: isOpen ? '#f5a04a' : 'transparent',
+        select: function () { self.setState({ openCard: c.id }); },
+        thread: thread,
+        isDecision: c.kind === 'decision', isPermission: c.kind === 'permission' && !c.closed, isReview: c.kind === 'review',
+        closed: !!c.closed,
+        canTalk: c.kind !== 'permission' && !c.closed,
+        hasOpts: !!(c.options && c.options.length),
+        placeholder: c.kind === 'review' ? 'Ask about the work, or say it looks good' : 'Ask a question, or pick / type your answer',
+        inputId: 'q-' + c.id, draft: draft, empty: draft.trim() === '',
+        sendOpacity: draft.trim() === '' ? 0.5 : 1,
+        opts: (c.options || []).map(function (o) {
+          return { text: o, bg: draft === o ? '#3a2e1f' : 'transparent', pick: function () { setDraft(o); } };
+        }),
+        onDraft: function (e) { setDraft(e.target.value); },
+        send: function (e) {
+          if (e && e.preventDefault) e.preventDefault();
+          var t = (self.state.drafts[c.id] || '').trim(); if (!t) return;
+          // Stand-in for the agent's own judgement: did this message answer the question?
+          var answers = c.kind === 'review'
+            ? /\b(good|fine|ok|okay|thanks|approved)\b/i.test(t)
+            : (c.options || []).indexOf(t) >= 0 || /^[abc](\.|\s|$)/i.test(t);
+          self.setState(function (s) {
+            var th = Object.assign({}, s.threads);
+            var prev = th[c.id] || [];
+            var d = Object.assign({}, s.drafts); d[c.id] = '';
+            if (answers) {
+              th[c.id] = prev.concat([{ k: 'you', t: t }, { k: 'reply', t: c.kind === 'review' ? 'Thanks. Closing this.' : 'Got it: ' + t + '. Closing this question and carrying on.' }]);
+              return {
+                threads: th, drafts: d,
+                cards: s.cards.map(function (k) { return k.id === c.id ? Object.assign({}, k, { closed: true }) : k; }),
+                sessions: s.sessions.map(function (x) {
+                  if (x.id !== c.session) return x;
+                  if (c.kind === 'review') return Object.assign({}, x, { detail: 'Reviewed. ' + x.detail.replace(/^Done: /, '') });
+                  return Object.assign({}, x, { state: 'working', since: 'now', detail: 'Working on your answer', lines: x.lines.concat([{ k: 'relay', t: '[from inbox] ' + t }, { k: 'agent', t: 'Got it. Carrying on.' }]) });
+                }),
+                log: [{ t: c.session + ' closed its question after your message.' }].concat(s.log).slice(0, 4)
+              };
+            }
+            var asked = prev.filter(function (l) { return l.k === 'reply'; }).length;
+            var r = asked === 0 && c.reply ? c.reply : 'In the real thing this is ' + c.session + '’s own reply, read back from its session.';
+            th[c.id] = prev.concat([{ k: 'you', t: t }, { k: 'reply', t: r }]);
+            return { threads: th, drafts: d };
+          });
+        },
+        open: function () { self.setState({ selected: c.session }); },
+        close: function () {
+          self.setState(function (s) {
+            var rest = s.cards.filter(function (k) { return k.id !== c.id; });
+            var next = rest.filter(function (k) { return !k.closed; })[0];
+            return {
+              cards: rest,
+              openCard: next ? next.id : null,
+              log: [{ t: 'You closed ' + c.session + '’s question.' }].concat(s.log).slice(0, 4)
+            };
+          });
+        }
+      };
+    });
+
+
+    var goWork = function (sessionId) {
+      var card = st.cards.filter(function (k) { return k.session === sessionId && !k.closed; })[0];
+      var patch = { view: 'workspace', selected: sessionId };
+      if (card) patch.openCard = card.id;
+      self.setState(patch);
+    };
+    var chains = Object.keys(chainOf).map(function (id) {
+      var c = chainOf[id];
+      var blocked = c.verdict !== 'moving';
+      var color = c.verdict === 'you' ? '#f5a04a' : blocked ? '#e06c9f' : '#4ec98a';
+      var verdict = c.verdict === 'you' ? 'Blocked: ' + c.root.id + ' is waiting on you'
+        : c.verdict === 'stalled' ? 'Blocked: ' + c.root.id + ' has stalled (' + c.root.since + ')'
+        : c.verdict === 'deadlock' ? 'Blocked: they are waiting on each other'
+        : 'Moving';
+      return {
+        blocked: blocked, color: color, verdict: verdict, waited: byId[id].since,
+        hasAction: blocked,
+        actionLabel: c.verdict === 'you' ? 'Answer it' : 'Open ' + c.root.id,
+        action: function () { goWork(c.root.id); },
+        steps: c.steps.map(function (stp) {
+          if (stp.job) return { hasEdge: true, edge: stp.edge, name: stp.job, color: '#6aa8f0', label: 'background job' };
+          var m = STATES[shown(stp.sess)];
+          return { hasEdge: !!stp.edge, edge: stp.edge || '', name: stp.sess.id, color: m.color, label: m.label };
+        })
+      };
+    }).sort(function (a, b) { return (b.blocked ? 1 : 0) - (a.blocked ? 1 : 0); });
+
+    var resV = st.resources.map(function (r) {
+      var h = r.holder ? byId[r.holder] : null;
+      var hm = h ? STATES[shown(h)] : null;
+      var queue = st.sessions.filter(function (x) { return x.state === 'other' && x.waitsOn && x.waitsOn.type === 'resource' && x.waitsOn.id === r.id; })
+        .map(function (x, i) { return { pos: i + 1, name: x.id, wants: x.waitsOn.wants || '', waited: x.since, color: STATES[shown(x)].color }; });
+      var stuck = !!h && ['you', 'stalled', 'blocked'].indexOf(shown(h)) >= 0 && queue.length > 0;
+      return {
+        name: r.name, sub: r.sub, held: !!h, free: !h,
+        holder: r.holder || '', holderColor: hm ? hm.color : '#9ba1aa', holderLabel: hm ? hm.label : '',
+        doing: r.doing, since: r.since, queue: queue, noQueue: queue.length === 0,
+        stuck: stuck, border: stuck ? '#6b2f49' : '#2a2d33'
+      };
+    });
+    var blockedCount = chains.filter(function (c) { return c.blocked; }).length;
+    var views = [['workspace', 'Workspace'], ['queue', 'Queue']].map(function (v) {
+      var sel = st.view === v[0];
+      return {
+        label: v[1], selected: sel, pick: function () { self.setState({ view: v[0] }); },
+        bg: sel ? '#2b3b55' : 'transparent', border: sel ? '#4a7bd0' : '#2f333a', text: sel ? '#ffffff' : '#c9ccd1',
+        hasBadge: v[0] === 'queue' && blockedCount > 0, badge: blockedCount + ' blocked'
+      };
+    });
+
+    return {
+      isWork: st.view !== 'queue',
+      isQueue: st.view === 'queue',
+      views: views,
+      chains: chains,
+      resV: resV,
+      qSummary: [
+        { count: blockedCount, label: 'blocked', color: '#e06c9f' },
+        { count: chains.length - blockedCount, label: 'waiting and moving', color: '#4ec98a' },
+        { count: st.resources.filter(function (r) { return r.holder; }).length + ' of ' + st.resources.length, label: 'resources in use', color: '#6aa8f0' }
+      ],
+      sessionCount: st.sessions.length,
+      summary: summary,
+      sessionsV: sessionsV,
+      cur: cur,
+      lines: lines,
+      termDraft: st.termDraft,
+      termPlaceholder: 'Type to ' + st.selected,
+      onTermDraft: function (e) { self.setState({ termDraft: e.target.value }); },
+      termSend: function (e) {
+        if (e && e.preventDefault) e.preventDefault();
+        var t = self.state.termDraft.trim(); if (!t) return;
+        self.setState({ termDraft: '' });
+        self.answer(self.state.selected, '', t, false);
+      },
+      qW: st.qW,
+      handleBg: st.drag ? '#2b3b55' : '#1b1d21',
+      dragStart: function (e) { if (e.currentTarget.setPointerCapture) e.currentTarget.setPointerCapture(e.pointerId); self.setState({ drag: { x: e.clientX, w: self.state.qW } }); },
+      dragMove: function (e) { var d = self.state.drag; if (!d) return; self.setState({ qW: Math.max(360, Math.min(1000, d.w + (d.x - e.clientX))) }); },
+      dragEnd: function (e) { if (e.currentTarget.releasePointerCapture) { try { e.currentTarget.releasePointerCapture(e.pointerId); } catch (x) {} } self.setState({ drag: null }); },
+      dragKey: function (e) { var step = e.shiftKey ? 80 : 20; if (e.key === 'ArrowLeft') { e.preventDefault(); self.setState(function (s) { return { qW: Math.min(1000, s.qW + step) }; }); } if (e.key === 'ArrowRight') { e.preventDefault(); self.setState(function (s) { return { qW: Math.max(360, s.qW - step) }; }); } },
+      cardsV: cardsV,
+      waitingV: cardsV.filter(function (c) { return !c.closed; }),
+      openCards: cardsV.filter(function (c) { return c.isOpen; }),
+      inboxCount: openList.length,
+      inboxEmpty: cardsV.filter(function (c) { return c.isOpen; }).length === 0,
+      relayLabel: this.relayIsHaiku() ? 'the Haiku relay' : 'direct SendMessage',
+      log: st.log,
+      logAny: st.log.length > 0
+    };
+  }
+}
+</script>
+</body>
+</html>
