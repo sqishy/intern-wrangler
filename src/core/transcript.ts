@@ -28,13 +28,22 @@ export interface SessionState {
   model: string | null; // model of the newest real assistant message
   contextTokens: number | null; // prompt size of the newest assistant message (input + cache read + cache write)
   contextAt: number; // when contextTokens was last set
+  steps: Step[]; // the last few things that happened (prompt, tool calls, text), oldest first, for the question pane's run-up
+}
+
+export interface Step { k: 'you' | 'tool' | 'agent'; t: string }
+const MAX_STEPS = 8;
+
+function pushStep(s: SessionState, k: Step['k'], t: string): void {
+  s.steps.push({ k, t: t.length > 2000 ? t.slice(0, 2000) + ' ...' : t });
+  if (s.steps.length > MAX_STEPS) s.steps.splice(0, s.steps.length - MAX_STEPS);
 }
 
 export function newSession(sessionId: string): SessionState {
   return {
     sessionId, cwd: null, title: null, aiTitle: null, customTitle: null, agentName: null,
     lastActivity: 0, lastLineAt: 0, phase: 'idle', phaseSince: 0, currentTool: null, currentToolInput: null, lastAssistantText: null,
-    lastPrompt: null, endedInQuestion: false, interrupted: false, permission: null, ended: false, endedAt: 0, model: null, contextTokens: null, contextAt: 0,
+    lastPrompt: null, endedInQuestion: false, interrupted: false, permission: null, ended: false, endedAt: 0, model: null, contextTokens: null, contextAt: 0, steps: [],
   };
 }
 
@@ -132,7 +141,7 @@ export function applyLine(s: SessionState, o: Record<string, unknown>, now: numb
       }
       if (isToolResult) { setPhase(s, 'working', at); return; }
       if (o.isMeta === true) return; // skill bodies, injected context
-      if (text && !NOT_A_PROMPT.test(text)) s.lastPrompt = text;
+      if (text && !NOT_A_PROMPT.test(text)) { s.lastPrompt = text; pushStep(s, 'you', text); }
       // Any other user line (a prompt, a task notification, a message from another session) starts a turn.
       setPhase(s, 'working', at);
       s.interrupted = false;
@@ -152,10 +161,14 @@ export function applyLine(s: SessionState, o: Record<string, unknown>, now: numb
         if (msg.model) s.model = msg.model;
       }
       const text = textOf(msg.content).trim();
-      if (text && !synthetic) s.lastAssistantText = text;
+      if (text && !synthetic) { s.lastAssistantText = text; pushStep(s, 'agent', text); }
       const uses = Array.isArray(msg.content)
         ? (msg.content.filter((b) => (b as { type?: string })?.type === 'tool_use') as { name?: string; input?: unknown }[])
         : [];
+      for (const u of uses) {
+        const inp = toolInputSummary(u.input);
+        pushStep(s, 'tool', `${u.name ?? '?'}${inp ? ': ' + inp : ''}`);
+      }
       const tools = uses.map((b) => b.name ?? '?');
       if (msg.stop_reason === 'end_turn' || msg.stop_reason === 'stop_sequence' || msg.stop_reason === 'max_tokens' || synthetic) {
         setPhase(s, 'idle', at);
@@ -261,25 +274,44 @@ export interface Ticket {
   sessionId: string;
   kind: TicketKind;
   since: number;
+  key: string; // sessionId:since, stable while the ticket is open (the user's Close is remembered by it)
   title: string; // the question line itself
   context: string; // the agent's last message (run-up + question)
+  steps: Step[]; // the agent's last steps before the question, oldest first
+  options: string[]; // answer options listed at the end of the question ("a. ...", "1. ..."), if any
 }
 
 /** The "Waiting on you" ticket this session implies, if any. */
 export function ticketFor(s: SessionState): Ticket | null {
   if (s.ended) return null;
+  const base = (kind: TicketKind, since: number, title: string, context: string): Ticket =>
+    ({ sessionId: s.sessionId, kind, since, key: `${s.sessionId}:${since}`, title, context, steps: s.steps.slice(), options: kind === 'decision' ? parseOptions(context) : [] });
   if (s.permission) {
     // The hook's message is generic ("Claude needs your permission"); the transcript knows which tool and what for.
-    if (s.permission.type !== 'permission_prompt') {
-      return { sessionId: s.sessionId, kind: 'decision', since: s.permission.since, title: s.permission.message, context: s.lastAssistantText ?? '' };
-    }
+    if (s.permission.type !== 'permission_prompt') return base('decision', s.permission.since, s.permission.message, s.lastAssistantText ?? '');
     const title = s.currentTool ? `Allow ${s.currentTool}${s.currentToolInput ? ': ' + s.currentToolInput : ''}?` : s.permission.message;
-    return { sessionId: s.sessionId, kind: 'permission', since: s.permission.since, title, context: s.lastAssistantText ?? '' };
+    return base('permission', s.permission.since, title, s.lastAssistantText ?? '');
   }
   if (s.phase === 'idle' && s.endedInQuestion && s.lastAssistantText) {
-    return { sessionId: s.sessionId, kind: 'decision', since: s.phaseSince, title: questionLine(s.lastAssistantText), context: s.lastAssistantText };
+    return base('decision', s.phaseSince, questionLine(s.lastAssistantText), s.lastAssistantText);
   }
   return null;
+}
+
+/** The options listed at the end of a question: "a. One block" / "1) Keep it" / "- b. Two". Empty when there is no such list. */
+export function parseOptions(text: string): string[] {
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 0);
+  // The list ends the message, or is followed by one closing line ("Which do you want?").
+  for (const end of [lines.length, lines.length - 1]) {
+    const out: string[] = [];
+    for (let i = end - 1; i >= 0; i--) {
+      const l = stripMd(lines[i]);
+      if (!OPTION.test(l)) break;
+      out.unshift(l.replace(/^[-*]\s+/, ''));
+    }
+    if (out.length >= 2) return out;
+  }
+  return [];
 }
 
 /** One line describing a tool call's input: the command, the file, the pattern, or a cut JSON. */

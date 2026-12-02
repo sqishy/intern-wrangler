@@ -116,6 +116,7 @@ app.whenReady().then(() => {
   ipcMain.handle('pty:spawn', (_e, opts: { cwd?: string; resume?: string; cols?: number; rows?: number; extraArgs?: string[] }) => ptys.spawn(opts));
   ipcMain.handle('pty:list', () => ptys.list());
   ipcMain.on('pty:write', (_e, id: string, data: string) => ptys.write(id, data));
+  ipcMain.handle('pty:send', (_e, id: string, text: string) => ptys.send(id, text));
   ipcMain.on('pty:resize', (_e, id: string, cols: number, rows: number) => ptys.resize(id, cols, rows));
   ipcMain.on('pty:kill', (_e, id: string) => ptys.kill(id));
   ipcMain.on('log', (_e, msg: string) => console.log(msg));

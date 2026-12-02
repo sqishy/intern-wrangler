@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  applyHookEvent, applyRawLine, deriveStatus, endsInQuestion, lineMatters, newSession, questionLine, ticketFor,
+  applyHookEvent, applyRawLine, deriveStatus, endsInQuestion, lineMatters, newSession, parseOptions, questionLine, ticketFor,
 } from '../src/core/transcript';
 
 // Lines shaped like real Claude Code 2.1 transcript lines (trimmed to the fields that matter).
@@ -189,5 +189,41 @@ describe('context size', () => {
     const s = run([asst(1, [text('hi')], 'end_turn', { message: { model: 'claude-opus-5-5', role: 'assistant', content: [text('hi')], stop_reason: 'end_turn', usage: { input_tokens: 2, cache_read_input_tokens: 1000, cache_creation_input_tokens: 30, output_tokens: 50 } } })]);
     expect(s.contextTokens).toBe(1032);
     expect(s.model).toBe('claude-opus-5-5');
+  });
+});
+
+describe('question pane material', () => {
+  it('keeps the last steps (prompt, tool calls, text) for the run-up', () => {
+    const s = run([
+      user(0, 'remake the inn'),
+      asst(1, [toolUse('Read', { file_path: 'kit/inn.py' })], 'tool_use'),
+      user(2, toolResult),
+      asst(3, [text('The inn is up.\n\nWhich overhang?\na. 1 block\nb. 2 blocks')], 'end_turn'),
+    ]);
+    expect(s.steps.map((x) => x.k)).toEqual(['you', 'tool', 'agent']);
+    expect(s.steps[1].t).toBe('Read: kit/inn.py');
+    const t = ticketFor(s)!;
+    expect(t.steps).toHaveLength(3);
+    expect(t.options).toEqual(['a. 1 block', 'b. 2 blocks']);
+    expect(t.key).toBe(`S:${t.since}`);
+  });
+  it('caps the steps', () => {
+    const lines = [user(0, 'go')];
+    for (let i = 1; i < 20; i++) lines.push(asst(i, [toolUse('Bash', { command: `echo ${i}` })], 'tool_use'));
+    const s = run(lines);
+    expect(s.steps).toHaveLength(8);
+    expect(s.steps[7].t).toBe('Bash: echo 19');
+  });
+});
+
+describe('parseOptions', () => {
+  it('reads a trailing list, or a list followed by one closing line', () => {
+    expect(parseOptions('Which?\n1. Keep\n2. Swap')).toEqual(['1. Keep', '2. Swap']);
+    expect(parseOptions('Pick:\n- a) tea\n- b) coffee\nWhich do you want?')).toEqual(['a) tea', 'b) coffee']);
+    expect(parseOptions('**Which one?**\n  a. **One**\n  b. Two')).toEqual(['a. One', 'b. Two']);
+  });
+  it('no list, or a single item: nothing', () => {
+    expect(parseOptions('Should I commit it?')).toEqual([]);
+    expect(parseOptions('Do it?\n1. yes')).toEqual([]);
   });
 });

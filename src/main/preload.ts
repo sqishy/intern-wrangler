@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('ide', {
   onOpenTicket: on('ui:openTicket'),
   spawn: (opts: { cwd?: string; resume?: string; cols?: number; rows?: number; extraArgs?: string[] }) => ipcRenderer.invoke('pty:spawn', opts),
   write: (id: string, data: string) => ipcRenderer.send('pty:write', id, data),
+  send: (id: string, text: string) => ipcRenderer.invoke('pty:send', id, text),
   resize: (id: string, cols: number, rows: number) => ipcRenderer.send('pty:resize', id, cols, rows),
   kill: (id: string) => ipcRenderer.send('pty:kill', id),
   onData: on('pty:data'),

@@ -40,10 +40,15 @@
         <button type="submit" id="new-go" class="primary">Start</button>
         <button type="button" id="new-cancel">Cancel</button>
       </form>
+      <div id="recent" class="recent" hidden></div>
       <div id="cur-bar" class="cur-bar"></div>
       <div id="term-host" class="term-host"></div>
       <div id="readonly" class="readonly" hidden></div>
     </section>
+
+    <button type="button" id="splitter" class="splitter" aria-label="Resize the question pane: drag, or use the left and right arrow keys" title="Drag to resize">
+      <svg aria-hidden="true" width="4" height="28" viewBox="0 0 4 28"><circle cx="2" cy="4" r="1.5" fill="#7d838c"></circle><circle cx="2" cy="11" r="1.5" fill="#7d838c"></circle><circle cx="2" cy="18" r="1.5" fill="#7d838c"></circle><circle cx="2" cy="25" r="1.5" fill="#7d838c"></circle></svg>
+    </button>
 
     <section class="question" aria-label="Question" id="question"></section>
 
@@ -53,6 +58,10 @@
         <span class="muted small">longest first</span>
       </div>
       <div id="waiting-list"></div>
+      <div id="sent" class="sent" hidden>
+        <h3>Sent</h3>
+        <div id="sent-list"></div>
+      </div>
     </aside>
   </div>
 </div>

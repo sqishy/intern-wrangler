@@ -120,3 +120,27 @@ No stutter test with audio has been possible from here; the user should run musi
 `npm run build && electron . --hidden --dev-control=47011 --cpu-log=scratch/cpu.csv`, then `curl 127.0.0.1:47011/spawn`, `/type?tab=t1&text=...`,
 `/shot?name=x` (PNG in `scratch/shots/`), `/phase?name=...`, `/eval?js=...`, `/quit`. See `src/main/devControl.ts`. Only listens on
 127.0.0.1 and only with the flag.
+
+## Step 2: answering from the question pane (checked live 2026-12-02, hidden test window)
+
+- **Send** types the message into the tab's pty, waits 120 ms, then sends Enter (`PtyHost.send`). Text and Enter in one write are taken
+  as one paste: the Enter becomes a newline instead of submitting. Multi-line messages go in as a bracketed paste
+  (`ESC[200~ ... ESC[201~`); checked: a three-line message arrived as one message ("Reply with the number of lines" -> "3").
+  While the session is busy, the message queues in Claude's input like typed text.
+- **Option buttons** for a decision come from a list at the end of the question (`parseOptions`: "a. ...", "1) ...", optionally
+  followed by one closing line). A click fills the text box; Send sends it.
+- **Permission prompts** are answered with the item's digit: Claude Code's menus take the number directly, no Enter. Checked on a real
+  prompt in default permission mode: "4" = No ("Did not run 1 call"), "1" = Yes (the folder was made). The choices are read off the tab's
+  screen (`parseMenu` over the xterm buffer: the last "1. ... 2. ..." block, wrapped labels joined) whenever the screen changes, so the pane
+  shows the prompt's own wording, including "Yes, and always allow access to <folder> from this project".
+- **Resume**: `claude --resume <id>` in the session's cwd keeps the same session id and appends to the same transcript file (checked).
+  A session not seen to end (no SessionEnd) might still be open in another terminal, so Resume asks once ("close it there first") before
+  it starts; two copies of one session would both write to it.
+- The question pane is rebuilt only when what it shows changes (ticket, steps, menu), so typing in its box survives the many snapshot
+  updates (checked: focus and draft kept over 20 s of updates). Drafts are kept per ticket.
+- Close (the user's fallback) remembers the ticket key (`<session id>:<since>`) in localStorage for 48 h; a new question from the same
+  session has a new key and shows again.
+- Splitter: drag or arrow keys (Shift = bigger steps), 360-1000 px but never leaving the terminal under 420 px; the chosen width is kept
+  in localStorage and restored when the window grows back.
+- Hidden test windows: `capturePage` can return the previous frame; wait a moment after a change before taking a picture.
+- Driving the pane from `/eval`: `el.click()` returns undefined, so `click() ?? 'x'` always gives 'x' (that misled one test).

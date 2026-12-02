@@ -17,6 +17,7 @@ export interface PtyHostOptions {
 
 const FLUSH_MS = 8; // about one frame
 const RECENT_MAX = 256 * 1024; // raw output kept per tab (dev checks; later the question pane)
+const SUBMIT_DELAY_MS = 120; // pause between typing a message and pressing Enter
 
 export function findOnPath(exe: string): string {
   const exts = process.platform === 'win32' ? ['.exe', '.cmd', ''] : [''];
@@ -97,4 +98,18 @@ export class PtyHost {
   killAll(): void { for (const id of [...this.tabs.keys()]) this.kill(id); }
   list(): HostedTab[] { return [...this.tabs.values()].map((e) => e.tab); }
   recent(id: string): string { return this.tabs.get(id)?.recent ?? ''; }
+
+  /**
+   * Type a message into the session and press Enter, as the user would. Multi-line text goes in as a bracketed paste (so its
+   * newlines do not submit early). Enter follows after a short pause: sent in the same write, the TUI takes it as part of a
+   * paste and adds a newline instead of submitting.
+   */
+  send(id: string, text: string): boolean {
+    const e = this.tabs.get(id);
+    if (!e?.tab.alive) return false;
+    const body = text.replace(/\r\n?/g, '\n');
+    e.proc.write(body.includes('\n') ? `\x1b[200~${body}\x1b[201~` : body);
+    setTimeout(() => { if (e.tab.alive) e.proc.write('\r'); }, SUBMIT_DELAY_MS);
+    return true;
+  }
 }

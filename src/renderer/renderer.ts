@@ -1,10 +1,11 @@
-// Renderer: Status column, terminal tabs (xterm.js + WebGL), question pane (read-only for now), Waiting on you.
+// Renderer: Status column, terminal tabs (xterm.js + WebGL), question pane, Waiting on you.
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebglAddon } from '@xterm/addon-webgl';
 import type { Snapshot, SessionView } from '../core/fleetWatcher';
 import type { Ticket } from '../core/transcript';
 import { formatContext, formatReset, type ContextUse, type Level } from '../core/usage';
+import { keysForItem, parseMenu } from '../core/promptMenu';
 
 interface HostedTab { id: string; sessionId: string; cwd: string; pid: number; alive: boolean }
 interface IdeApi {
@@ -15,6 +16,7 @@ interface IdeApi {
   onOpenTicket(cb: (sessionId: string) => void): () => void;
   spawn(o: { cwd?: string; resume?: string; cols?: number; rows?: number; extraArgs?: string[] }): Promise<HostedTab>;
   write(id: string, data: string): void;
+  send(id: string, text: string): Promise<boolean>;
   resize(id: string, cols: number, rows: number): void;
   kill(id: string): void;
   onData(cb: (id: string, data: string) => void): () => void;
@@ -122,7 +124,7 @@ function createTerminal(tab: HostedTab): Tab {
   return t;
 }
 
-ide.onData((id, data) => tabs.get(id)?.term.write(data));
+ide.onData((id, data) => { const t = tabs.get(id); if (t) t.term.write(data, () => screenChanged(id)); });
 ide.onExit((id, code) => {
   const t = tabs.get(id);
   if (!t) return;
@@ -261,7 +263,7 @@ function render(): void {
   if (selected?.kind === 'external' && cur?.view) {
     ro.hidden = false;
     ro.replaceChildren(...[
-      h('p', { class: 'note' }, 'This session runs outside the app, so it is shown read-only from its transcript. Resuming it here comes in build step 2.'),
+      h('p', { class: 'note' }, `This session runs outside the app, so it is shown read-only from its transcript. To work in it here, close it where it runs and resume it with + (claude --resume ${cur.view.sessionId}).`),
       cur.view.lastPrompt ? h('div', { class: 'prompt' }, '> ' + cur.view.lastPrompt.slice(0, 2000)) : null,
       cur.view.lastAssistantText ? h('div', { class: 'said' }, cur.view.lastAssistantText.slice(-6000)) : null].filter((x): x is HTMLElement => x !== null));
   } else ro.hidden = true;
@@ -269,45 +271,257 @@ function render(): void {
   renderWaiting(now);
 }
 
+// ---------- waiting list and question pane ----------
+// Tickets the user closed himself (Close: "for when the agent did not close it"), by ticket key, with the time.
+const CLOSED_KEY = 'closedTickets';
+const closed: Record<string, number> = (() => {
+  try {
+    const o = JSON.parse(localStorage.getItem(CLOSED_KEY) ?? '{}') as Record<string, number>;
+    const cutoff = Date.now() - 48 * 3600_000;
+    for (const k of Object.keys(o)) if (o[k] < cutoff) delete o[k];
+    return o;
+  } catch { return {}; }
+})();
+function saveClosed(): void { localStorage.setItem(CLOSED_KEY, JSON.stringify(closed)); }
+const drafts = new Map<string, string>(); // by ticket key
+const sentLog: string[] = [];
+const resumeAsked = new Set<string>(); // external sessions whose "Open it here" was clicked once (asks to confirm)
+let paneSig = ''; // what the question pane currently shows; rebuilt only when this changes (keeps the text box's focus)
+
+function visibleTickets(): Ticket[] { return snap.tickets.filter((t) => !closed[t.key]); }
+function nameOf(sid: string): string { const s = snap.sessions.find((x) => x.sessionId === sid); return s ? displayName(s) : sid.slice(0, 8); }
+function logSent(line: string): void {
+  sentLog.unshift(line);
+  sentLog.splice(4);
+  const box = $('sent');
+  box.hidden = false;
+  $('sent-list').replaceChildren(...sentLog.map((l) => h('p', {}, l)));
+}
+
+/** The visible rows of a hosted tab's terminal. */
+function screenLines(t: Tab): string[] {
+  const b = t.term.buffer.active;
+  const out: string[] = [];
+  for (let i = 0; i < t.term.rows; i++) out.push(b.getLine(b.viewportY + i)?.translateToString(true) ?? '');
+  return out;
+}
+
 function renderWaiting(now: number): void {
   const list = $('waiting-list');
-  $('inbox-count').textContent = String(snap.tickets.length);
-  if (openTicket && !snap.tickets.some((t) => t.sessionId === openTicket)) openTicket = null;
-  if (!openTicket && snap.tickets.length) openTicket = snap.tickets[0].sessionId;
-  const nameOf = (sid: string) => { const s = snap.sessions.find((x) => x.sessionId === sid); return s ? displayName(s) : sid.slice(0, 8); };
-  list.replaceChildren(...snap.tickets.map((t) => {
+  const tickets = visibleTickets();
+  $('inbox-count').textContent = String(tickets.length);
+  if (openTicket && !tickets.some((t) => t.sessionId === openTicket)) openTicket = null;
+  if (!openTicket && tickets.length) openTicket = tickets[0].sessionId;
+  list.replaceChildren(...tickets.map((t) => {
     const sel = t.sessionId === openTicket;
+    const talking = (drafts.get(t.key) ?? '').length > 0;
     const b = h('button', { type: 'button', class: 'row' + (sel ? ' sel' : ''), 'aria-pressed': String(sel) },
       dot(STATES.you.color),
       h('span', { class: 'row-body' },
         h('span', { class: 'row-top' }, h('span', { class: 'row-name' }, nameOf(t.sessionId)), h('span', { class: 'row-since' }, ago(t.since, now))),
         h('span', { class: 'row-label amber' }, t.kind === 'permission' ? 'Permission' : 'Decision'),
-        h('span', { class: 'row-title' }, t.title)));
+        h('span', { class: 'row-title' }, t.title),
+        talking ? h('span', { class: 'small', style: 'color:#8ab4f8' }, 'draft') : null));
     b.onclick = () => { openTicket = t.sessionId; render(); };
     return b;
   }));
-  if (!snap.tickets.length) list.append(h('p', { class: 'empty' }, 'Nothing is waiting on you.'));
-  renderQuestion(snap.tickets.find((t) => t.sessionId === openTicket) ?? null, nameOf, now);
+  if (!tickets.length) list.append(h('p', { class: 'empty' }, 'Nothing is waiting on you.'));
+  renderQuestion(tickets.find((t) => t.sessionId === openTicket) ?? null, now);
 }
 
-function renderQuestion(t: Ticket | null, nameOf: (sid: string) => string, now: number): void {
+function renderQuestion(t: Ticket | null, now: number): void {
   const q = $('question');
-  if (!t) { q.replaceChildren(h('div', { class: 'q-empty' }, 'Nothing is waiting on you.')); return; }
+  if (!t) {
+    if (paneSig !== 'empty') { paneSig = 'empty'; q.replaceChildren(h('div', { class: 'q-empty' }, 'Nothing is waiting on you.')); }
+    return;
+  }
   const hosted = tabBySession(t.sessionId);
+  const live = !!hosted?.alive;
+  const menu = t.kind === 'permission' && live ? parseMenu(screenLines(hosted!)) : null;
+  const sig = JSON.stringify([t.key, t.title, t.steps.length, live, menu?.items.map((i) => i.label), resumeAsked.has(t.sessionId)]);
+  if (sig === paneSig) {
+    const w = q.querySelector('.q-waited');
+    if (w) w.textContent = `waiting ${ago(t.since, now)}`;
+    return;
+  }
+  paneSig = sig;
+
+  const name = nameOf(t.sessionId);
   const show = h('button', { type: 'button', class: 'link' }, 'show the whole session');
   show.onclick = () => hosted ? select({ kind: 'tab', id: hosted.id }) : select({ kind: 'external', sessionId: t.sessionId });
-  const foot = h('div', { class: 'q-foot' });
-  if (hosted) {
-    const open = h('button', { type: 'button' }, `Open the ${nameOf(t.sessionId)} tab`);
-    open.onclick = () => select({ kind: 'tab', id: hosted.id });
-    foot.append(open, h('span', {}, 'Answering from here: build step 2'));
-  } else foot.append(h('span', {}, 'Started outside the app: answer it in its own terminal.'));
+  const closeBtn = h('button', { type: 'button', class: 'q-close', 'aria-label': 'Close this question yourself', title: 'For when the agent did not close it' }, 'Close');
+  closeBtn.onclick = () => {
+    closed[t.key] = Date.now(); saveClosed();
+    logSent(`You closed the question from ${name}.`);
+    openTicket = null; paneSig = ''; render();
+  };
+
+  // The run-up: the agent's last steps; the question itself last, highlighted.
+  const steps = t.steps.length ? t.steps : [{ k: 'agent' as const, t: t.context }];
+  const thread = h('div', { class: 'q-thread' }, ...steps.map((st, i) => {
+    const last = i === steps.length - 1 && st.k === 'agent';
+    return h('div', { class: last ? 'q-ask' : `q-step ${st.k}` }, st.k === 'tool' ? '● ' + st.t : st.k === 'you' ? '> ' + st.t : st.t);
+  }));
+  const form = h('form', { class: 'q-form' }) as HTMLFormElement;
+
+  if (t.kind === 'permission') {
+    if (live && menu) {
+      // Answer with the key the prompt expects: its number.
+      form.append(h('p', { class: 'q-note' }, menu.question ?? 'The session asks:'),
+        h('div', { class: 'q-opts' }, ...menu.items.map((it) => {
+          const b = h('button', { type: 'button', class: 'q-opt menu' }, `${it.n}. ${it.label}`);
+          b.onclick = () => {
+            ide.write(hosted!.id, keysForItem(it.n));
+            logSent(`Answered ${name}'s permission prompt: ${it.n}. ${it.label}`);
+            paneSig = '';
+          };
+          return b;
+        })));
+    } else if (live) {
+      form.append(h('p', { class: 'q-note' }, 'The permission prompt is not on the screen of its tab right now. Open the tab to answer it.'));
+    } else {
+      form.append(h('p', { class: 'q-note' }, 'A permission prompt in a session started outside the app has to be answered in its own terminal.'));
+    }
+    const row = h('div', { class: 'q-row' });
+    if (live) { const o = h('button', { type: 'button', class: 'q-secondary' }, `Open the ${name} tab`); o.onclick = () => select({ kind: 'tab', id: hosted!.id }); row.append(o); }
+    else row.append(h('span'));
+    row.append(closeBtn);
+    form.append(row);
+  } else {
+    const draft = drafts.get(t.key) ?? '';
+    const inputId = 'q-input';
+    const box = h('textarea', { id: inputId, rows: '2', autocomplete: 'off', placeholder: live ? 'Ask a question, or pick / type your answer' : '' }) as HTMLTextAreaElement;
+    box.value = draft;
+    const send = h('button', { type: 'submit', class: 'q-send' }, 'Send') as HTMLButtonElement;
+    const sync = () => { send.disabled = !live || box.value.trim() === ''; };
+    if (t.options.length && live) {
+      form.append(h('div', { class: 'q-opts' }, ...t.options.map((o) => {
+        const b = h('button', { type: 'button', class: 'q-opt' + (draft === o ? ' on' : '') }, o);
+        b.onclick = () => { box.value = o; drafts.set(t.key, o); sync(); box.focus(); form.querySelectorAll('.q-opt').forEach((x) => x.classList.toggle('on', x === b)); };
+        return b;
+      })));
+    }
+    form.append(h('label', { for: inputId }, live ? `Message ${name}: ask about it or answer it` : `Message ${name}`), box);
+    box.oninput = () => { drafts.set(t.key, box.value); sync(); };
+    // Enter sends, Shift+Enter is a new line (like the terminal).
+    box.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!send.disabled) form.requestSubmit(); } };
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const text = box.value.trim();
+      if (!text || !hosted) return;
+      const ok = await ide.send(hosted.id, text);
+      if (!ok) { logSent(`Could not send to ${name}: its tab has exited.`); return; }
+      drafts.delete(t.key);
+      box.value = '';
+      sync();
+      logSent(`Sent to ${name}: ${text.length > 80 ? text.slice(0, 80) + '...' : text}`);
+    };
+    if (!live) {
+      box.disabled = true;
+      const s = snap.sessions.find((x) => x.sessionId === t.sessionId);
+      form.append(h('p', { class: 'q-note' }, 'This session was started outside the app, so it cannot be answered from here. Open it here with ',
+        h('code', {}, `claude --resume ${t.sessionId}`), hosted ? ' (its tab has exited).' : '.'));
+      if (resumeAsked.has(t.sessionId)) {
+        form.append(h('p', { class: 'q-warn' }, 'Close it in its own terminal first: two copies of one session would both write to it.'));
+      }
+      const open = h('button', { type: 'button', class: 'q-secondary' }, resumeAsked.has(t.sessionId) ? 'It is closed there: open it here' : 'Open it here');
+      open.onclick = () => {
+        if (!resumeAsked.has(t.sessionId)) { resumeAsked.add(t.sessionId); paneSig = ''; render(); return; }
+        resumeAsked.delete(t.sessionId);
+        void resumeTab(t.sessionId, s?.cwd ?? null);
+      };
+      const row = h('div', { class: 'q-row' }, open, closeBtn);
+      form.append(row);
+    } else {
+      form.append(h('div', { class: 'q-row' }, send, closeBtn));
+    }
+    sync();
+  }
+
   q.replaceChildren(
-    h('div', { class: 'q-head' }, dot(STATES.you.color), h('span', { class: 'name' }, nameOf(t.sessionId)),
-      h('span', { class: 'kind' }, t.kind === 'permission' ? 'Permission' : 'Decision'), h('span', { class: 'muted', style: 'font-size:12px' }, `waiting ${ago(t.since, now)}`), show),
+    h('div', { class: 'q-head' }, dot(STATES.you.color), h('span', { class: 'name' }, name),
+      h('span', { class: 'kind' }, t.kind === 'permission' ? 'Permission' : 'Decision'),
+      h('span', { class: 'muted q-waited', style: 'font-size:12px' }, `waiting ${ago(t.since, now)}`), show),
     h('h2', { class: 'q-title' }, t.title),
-    h('div', { class: 'q-thread' }, h('div', { class: 'q-ask' }, (t.context || t.title).slice(-4000))),
-    foot);
+    h('p', { class: 'q-sub' }, !live ? 'Started outside the app: read-only.' : t.kind === 'permission' ? 'Hosted in a tab here: a choice presses its number in the terminal.' : 'Hosted in a tab here: Send types into its terminal.'),
+    thread,
+    form);
+  const th = q.querySelector('.q-thread');
+  if (th) th.scrollTop = th.scrollHeight;
+}
+
+// A permission prompt is drawn a moment after its ticket appears: look at the tab's screen again when it changes.
+let menuTimer = 0;
+function screenChanged(id: string): void {
+  if (menuTimer) return;
+  const t = visibleTickets().find((x) => x.sessionId === openTicket);
+  if (!t || t.kind !== 'permission' || tabBySession(t.sessionId)?.id !== id) return;
+  menuTimer = window.setTimeout(() => { menuTimer = 0; renderWaiting(Date.now()); }, 250);
+}
+
+// ---------- launching and resuming ----------
+async function resumeTab(sessionId: string, cwd: string | null): Promise<HostedTab> {
+  const tab = await ide.spawn({ cwd: cwd ?? defaults.cwd, resume: sessionId, cols: 120, rows: 36 });
+  const t = createTerminal(tab);
+  select({ kind: 'tab', id: t.id });
+  return tab;
+}
+
+function renderRecent(): void {
+  const box = $('recent');
+  const list = snap.sessions.filter((s) => !tabBySession(s.sessionId) && s.cwd).slice(0, 15);
+  if (!list.length) { box.replaceChildren(h('p', { class: 'note muted', style: 'margin:4px 0' }, 'No recent sessions to resume.')); return; }
+  box.replaceChildren(h('h3', {}, 'Or resume a recent session'), ...list.map((s) => {
+    // A session that has not ended may still be open in another terminal; two copies of one session would both write to
+    // it. Unless its end was seen (SessionEnd hook), the first click asks, the second resumes.
+    const asked = resumeAsked.has(s.sessionId) || s.status === 'ended';
+    const b = h('button', { type: 'button', title: `claude --resume ${s.sessionId} in ${s.cwd}` },
+      asked && s.status !== 'ended' ? 'Closed it there? Resume' : 'Resume');
+    b.onclick = () => {
+      if (!asked) { resumeAsked.add(s.sessionId); renderRecent(); return; }
+      resumeAsked.delete(s.sessionId);
+      ($('new-form') as HTMLFormElement).hidden = true;
+      box.hidden = true;
+      void resumeTab(s.sessionId, s.cwd);
+    };
+    if (resumeAsked.has(s.sessionId) && s.status !== 'ended') {
+      return h('div', {}, h('div', { class: 'recent-row' }, dot(STATES[s.status]?.color ?? '#a3a8b0'), h('span', { class: 'r-name' }, displayName(s)),
+        h('span', { class: 'r-cwd' }, `${s.cwd} · ${ago(s.lastActivity)}`), b),
+        h('p', { class: 'q-warn', style: 'margin:0 4px 6px' }, 'If this session is still open in another terminal, close it there first: two copies of one session would both write to it.'));
+    }
+    return h('div', { class: 'recent-row' }, dot(STATES[s.status]?.color ?? '#a3a8b0'), h('span', { class: 'r-name' }, displayName(s)),
+      h('span', { class: 'r-cwd' }, `${s.cwd} · ${ago(s.lastActivity)}`), b);
+  }));
+}
+
+// ---------- the splitter between the terminal and the question pane ----------
+function setupSplitter(): void {
+  const handle = $('splitter');
+  const pane = $('question');
+  // 360-1000 px, and never so wide that the terminal gets less than 420 px (the side columns keep their width).
+  const maxW = () => {
+    const sides = ($('status-list').parentElement?.getBoundingClientRect().width ?? 260) + ($('waiting-list').parentElement?.getBoundingClientRect().width ?? 260);
+    return Math.max(360, Math.min(1000, window.innerWidth - sides - 420 - 10));
+  };
+  const clamp = (w: number) => Math.max(360, Math.min(maxW(), Math.round(w)));
+  let wanted = Number(localStorage.getItem('questionWidth') ?? 480);
+  const apply = (w: number, remember = true) => {
+    pane.style.width = `${clamp(w)}px`;
+    if (remember) { wanted = clamp(w); localStorage.setItem('questionWidth', String(wanted)); }
+  };
+  apply(wanted, false);
+  // A smaller window narrows the pane; growing it back restores the width he chose.
+  window.addEventListener('resize', () => apply(wanted, false));
+  let drag: { x: number; w: number } | null = null;
+  handle.onpointerdown = (e) => { try { handle.setPointerCapture(e.pointerId); } catch { /* synthetic event */ } drag = { x: e.clientX, w: pane.getBoundingClientRect().width }; handle.classList.add('drag'); };
+  handle.onpointermove = (e) => { if (drag) apply(drag.w + (drag.x - e.clientX)); };
+  handle.onpointerup = (e) => { try { handle.releasePointerCapture(e.pointerId); } catch { /* */ } drag = null; handle.classList.remove('drag'); };
+  handle.onkeydown = (e) => {
+    const step = e.shiftKey ? 80 : 20;
+    const w = pane.getBoundingClientRect().width;
+    if (e.key === 'ArrowLeft') { e.preventDefault(); apply(w + step); }
+    if (e.key === 'ArrowRight') { e.preventDefault(); apply(w - step); }
+  };
 }
 
 // ---------- wiring ----------
@@ -315,12 +529,19 @@ async function main(): Promise<void> {
   defaults = await ide.defaults();
   const form = $<HTMLFormElement>('new-form');
   const input = $<HTMLInputElement>('new-cwd');
-  $('new-tab').onclick = () => { form.hidden = false; input.value = input.value || defaults.cwd; input.focus(); input.select(); };
-  $('new-cancel').onclick = () => { form.hidden = true; };
+  const recent = $('recent');
+  const closeForm = () => { form.hidden = true; recent.hidden = true; };
+  $('new-tab').onclick = () => {
+    if (!form.hidden) { closeForm(); return; }
+    form.hidden = false; recent.hidden = false; renderRecent();
+    input.value = input.value || defaults.cwd; input.focus(); input.select();
+  };
+  $('new-cancel').onclick = closeForm;
   $('new-browse').onclick = async () => { const p = await ide.pickFolder(); if (p) input.value = p; };
-  form.onsubmit = (e) => { e.preventDefault(); form.hidden = true; void newTab(input.value.trim()); };
+  form.onsubmit = (e) => { e.preventDefault(); closeForm(); void newTab(input.value.trim()); };
+  setupSplitter();
 
-  ide.onSnapshot((s) => { snap = s; render(); });
+  ide.onSnapshot((s) => { snap = s; render(); if (!recent.hidden) renderRecent(); });
   ide.onOpenTicket((sid) => { openTicket = sid; const t = tabBySession(sid); select(t ? { kind: 'tab', id: t.id } : { kind: 'external', sessionId: sid }); });
   const first = await ide.fleet();
   if (first) snap = first;
