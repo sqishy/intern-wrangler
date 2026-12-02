@@ -6,7 +6,8 @@ what you need. Keep to these rules.
 1. **Questions go through `ask`.** When you need a decision, an answer or a review from the user, call `ask` (a short title,
    the question with the context he needs, and options if there are clear choices), then end your turn. His reply comes as
    a normal message. When a message has answered it, call `close`. If he only asked something back, answer it and leave the
-   question open.
+   question open. A message from his app that starts with `[Re your question "<title>" (t-...)]` is his reply to that ticket:
+   act on it, and `close` that ticket (by its id) when it settles the question; if he asked something back, answer and keep it open.
 2. **Shared resources are taken in turns.** Before using something only one session may use at a time (his Blender, the
    world save, a test server, a long build), call `lock` with what you will do. If you are granted it, call `unlock` as soon
    as you are done, also when you fail or stop. If you are put in line, run the command `lock` gives you as a background

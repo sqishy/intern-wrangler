@@ -573,3 +573,12 @@ and the most recently active of them are kept). Checked on his machine (read-onl
 - Left out: print-mode / SDK sessions (`"entrypoint":"sdk-cli"`: 95 runs of an experiment in a scratch folder), non-Windows
   paths (`/home/agent` cloud sessions), the home folder, `<repo>/scratch`, the postman folder.
 - His list today: majoras slm 17 days, cobblemon-adventure-world 3 (a young repo), agent-mall 3, test-game 2, agent-ide 1, harbor-chat 1.
+
+## Replies from the question pane say which question they answer (checked live 2026-12-02)
+
+- A free-text Send for a ticket (also an option button's text, which goes in as text) is prefixed on its first line:
+  `[Re your question "<title>" (<ticket id>)] <his text>` (the id only for `ask` tickets; derived ones have none; quotes in the
+  title become '; long titles are cut at 120). Permission prompts are untouched: their menu keys still go in raw. Images' path lines
+  follow as before. Agent rule 1 now says such a message is his reply to that ticket: act on it and `close` it by id when it settles
+  the question. Live: a test session asked "Fruit to buy" with `ask`; "pear please" sent from the pane arrived as
+  `[Re your question "Fruit to buy" (t-mx6s8qnj-5165)] pear please`, and the session closed exactly that ticket (closed_by agent).

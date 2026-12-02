@@ -867,6 +867,13 @@ let paneSig = ''; // what the question pane currently shows; rebuilt only when t
 /** Questions of running sessions only: a session that ended can no longer be answered. */
 function visibleTickets(): Ticket[] { return snap.tickets.filter((t) => runningIds.has(t.sessionId)); }
 function nameOf(sid: string): string { const s = snap.sessions.find((x) => x.sessionId === sid); return s ? displayName(s) : sid.slice(0, 8); }
+/** `[Re your question "<title>" (<ticket id>)]`: the id only for tickets made with `ask` (derived ones have none). */
+function replyPrefix(t: Ticket): string {
+  const title = t.title.replace(/\s+/g, ' ').replace(/"/g, "'").trim();
+  const short = title.length > 120 ? title.slice(0, 119) + '…' : title;
+  return `[Re your question "${short}"${t.ticketId ? ` (${t.ticketId})` : ''}]`;
+}
+
 function logSent(line: string): void {
   sentLog.unshift(line);
   sentLog.splice(4);
@@ -1039,6 +1046,9 @@ function renderQuestion(t: Ticket | null, now: number): void {
         if (r.error) { logSent(`Could not save the pasted images: ${r.error}`); return; }
         text = [text, ...r.paths.map((p, i) => `[Image ${i + 1}: ${p.replace(/\\/g, '/')}]`)].filter(Boolean).join('\n');
       }
+      // Say which question it answers (his ask, 2026-12-02: a bare message was not taken as the answer). On the first line, so it
+      // never submits early; his text stays as he wrote it. Agent rule 1 tells sessions what the prefix means.
+      text = `${replyPrefix(t)} ${text}`;
       const ok = await ide.send(hosted.id, text);
       if (!ok) { logSent(`Could not send to ${name}: its tab has exited.`); return; }
       drafts.delete(t.key);
