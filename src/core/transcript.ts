@@ -17,6 +17,7 @@ export interface SessionState {
   phase: Phase;
   phaseSince: number; // when the phase last changed (turn start / turn end)
   currentTool: string | null; // tool(s) the agent is waiting on, while working
+  currentToolInput: string | null; // short form of the newest tool call's input (command, file path)
   lastAssistantText: string | null; // text of the newest assistant message that had text
   lastPrompt: string | null; // newest real prompt from the user
   endedInQuestion: boolean; // the last finished turn ended with a question to the user
@@ -31,7 +32,7 @@ export interface SessionState {
 export function newSession(sessionId: string): SessionState {
   return {
     sessionId, cwd: null, title: null, aiTitle: null, customTitle: null, agentName: null,
-    lastActivity: 0, lastLineAt: 0, phase: 'idle', phaseSince: 0, currentTool: null, lastAssistantText: null,
+    lastActivity: 0, lastLineAt: 0, phase: 'idle', phaseSince: 0, currentTool: null, currentToolInput: null, lastAssistantText: null,
     lastPrompt: null, endedInQuestion: false, interrupted: false, permission: null, ended: false, endedAt: 0, model: null, contextTokens: null,
   };
 }
@@ -103,7 +104,7 @@ export function applyLine(s: SessionState, o: Record<string, unknown>, now: numb
     case 'system': {
       s.lastActivity = Math.max(s.lastActivity, at);
       // turn_duration is written when a turn ends.
-      if (o.subtype === 'turn_duration') { setPhase(s, 'idle', at); s.currentTool = null; }
+      if (o.subtype === 'turn_duration') { setPhase(s, 'idle', at); s.currentTool = null; s.currentToolInput = null; }
       return;
     }
     case 'attachment':
@@ -120,7 +121,7 @@ export function applyLine(s: SessionState, o: Record<string, unknown>, now: numb
         setPhase(s, 'idle', at);
         s.interrupted = true;
         s.endedInQuestion = false;
-        s.currentTool = null;
+        s.currentTool = null; s.currentToolInput = null;
         return;
       }
       if (isToolResult) { setPhase(s, 'working', at); return; }
@@ -130,7 +131,7 @@ export function applyLine(s: SessionState, o: Record<string, unknown>, now: numb
       setPhase(s, 'working', at);
       s.interrupted = false;
       s.endedInQuestion = false;
-      s.currentTool = null;
+      s.currentTool = null; s.currentToolInput = null;
       return;
     }
     case 'assistant': {
@@ -145,17 +146,18 @@ export function applyLine(s: SessionState, o: Record<string, unknown>, now: numb
       }
       const text = textOf(msg.content).trim();
       if (text && !synthetic) s.lastAssistantText = text;
-      const tools = Array.isArray(msg.content)
-        ? msg.content.filter((b) => (b as { type?: string })?.type === 'tool_use').map((b) => (b as { name?: string }).name ?? '?')
+      const uses = Array.isArray(msg.content)
+        ? (msg.content.filter((b) => (b as { type?: string })?.type === 'tool_use') as { name?: string; input?: unknown }[])
         : [];
+      const tools = uses.map((b) => b.name ?? '?');
       if (msg.stop_reason === 'end_turn' || msg.stop_reason === 'stop_sequence' || msg.stop_reason === 'max_tokens' || synthetic) {
         setPhase(s, 'idle', at);
-        s.currentTool = null;
+        s.currentTool = null; s.currentToolInput = null;
         s.interrupted = false;
         if (!synthetic) s.endedInQuestion = !!text && endsInQuestion(text);
       } else {
         setPhase(s, 'working', at);
-        if (tools.length) s.currentTool = tools.join(', ');
+        if (tools.length) { s.currentTool = tools.join(', '); s.currentToolInput = toolInputSummary(uses[uses.length - 1].input); }
       }
       return;
     }
@@ -212,7 +214,7 @@ export function applyHookEvent(s: SessionState, e: HookEvent): void {
     case 'Stop':
       s.permission = null;
       setPhase(s, 'idle', e.ts);
-      s.currentTool = null;
+      s.currentTool = null; s.currentToolInput = null;
       return;
     case 'SessionEnd':
       if (e.ts < s.lastLineAt) return; // lines after the end: it was resumed
@@ -250,12 +252,25 @@ export interface Ticket {
 export function ticketFor(s: SessionState): Ticket | null {
   if (s.ended) return null;
   if (s.permission) {
-    return { sessionId: s.sessionId, kind: 'permission', since: s.permission.since, title: s.permission.message, context: s.lastAssistantText ?? '' };
+    // The hook's message is generic ("Claude needs your permission"); the transcript knows which tool and what for.
+    const title = s.currentTool ? `Allow ${s.currentTool}${s.currentToolInput ? ': ' + s.currentToolInput : ''}?` : s.permission.message;
+    return { sessionId: s.sessionId, kind: 'permission', since: s.permission.since, title, context: s.lastAssistantText ?? '' };
   }
   if (s.phase === 'idle' && s.endedInQuestion && s.lastAssistantText) {
     return { sessionId: s.sessionId, kind: 'decision', since: s.phaseSince, title: questionLine(s.lastAssistantText), context: s.lastAssistantText };
   }
   return null;
+}
+
+/** One line describing a tool call's input: the command, the file, the pattern, or a cut JSON. */
+export function toolInputSummary(input: unknown): string | null {
+  if (!input || typeof input !== 'object') return null;
+  const o = input as Record<string, unknown>;
+  for (const k of ['command', 'file_path', 'path', 'pattern', 'url', 'description', 'prompt']) {
+    if (typeof o[k] === 'string' && o[k]) return (o[k] as string).split(/\r?\n/)[0].slice(0, 160);
+  }
+  const j = JSON.stringify(o);
+  return j === '{}' ? null : j.slice(0, 160);
 }
 
 // ---- the question heuristic ----

@@ -11,7 +11,7 @@ const user = (s: number, content: unknown, extra: object = {}) =>
 const asst = (s: number, content: unknown[], stop: string | null, extra: object = {}) =>
   JSON.stringify({ parentUuid: 'p', isSidechain: false, type: 'assistant', message: { model: 'claude-opus-5-5', role: 'assistant', content, stop_reason: stop }, uuid: 'a', timestamp: ts(s), cwd: 'C:\\Users\\x\\IdeaProjects\\demo', sessionId: 'S', ...extra });
 const text = (t: string) => ({ type: 'text', text: t });
-const toolUse = (name: string) => ({ type: 'tool_use', id: 't1', name, input: {} });
+const toolUse = (name: string, input: object = { command: 'mkdir x' }) => ({ type: 'tool_use', id: 't1', name, input });
 const toolResult = [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }];
 
 function run(lines: string[]) {
@@ -123,6 +123,7 @@ describe('hook events', () => {
     applyHookEvent(s, { ts: T0 + 2000, event: 'Notification', session_id: 'S', notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' });
     expect(deriveStatus(s, T0 + 60 * 60_000)).toBe('you'); // never stalled while it waits for you
     expect(ticketFor(s)!.kind).toBe('permission');
+    expect(ticketFor(s)!.title).toBe('Allow Bash: mkdir x?');
     applyRawLine(s, user(30, toolResult), T0);
     expect(deriveStatus(s, T0 + 31_000)).toBe('working');
     expect(ticketFor(s)).toBeNull();
