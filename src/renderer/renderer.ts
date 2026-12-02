@@ -44,7 +44,7 @@ interface IdeApi extends LinkApi, ViewerApi {
   postMessage(to: string, text: string): Promise<{ ok: boolean; detail: string }>;
   setTags(sessionId: string, tags: string[]): Promise<string[]>;
   setOrder(order: string[]): Promise<boolean>;
-  frequentFolders(): Promise<{ cwd: string; sessions: number; last: number }[]>;
+  frequentFolders(): Promise<{ cwd: string; days: number; last: number }[]>;
   ignoreMessage(key: string, on: boolean): Promise<boolean>;
   markStutter(): Promise<{ ok: boolean; at: number; file: string; error: string }>;
   onStutterMarked(cb: (r: { ok: boolean; at: number; file: string; error: string }) => void): () => void;
@@ -1120,10 +1120,10 @@ function renderRecent(): void {
     b.onclick = () => { ($('new-form') as HTMLFormElement).hidden = true; box.hidden = true; void newTab(f.cwd); };
     const name = cwd.split('/').pop() || cwd;
     return h('div', { class: 'recent-row' }, h('span', { class: 'r-name' }, name),
-      h('span', { class: 'r-cwd' }, `${cwd} · ${f.sessions} session${f.sessions === 1 ? '' : 's'} · last used ${ago(f.last)}${ago(f.last) === 'now' ? '' : ' ago'}`), b);
+      h('span', { class: 'r-cwd' }, `${cwd} · used ${f.days} day${f.days === 1 ? '' : 's'} this month · last used ${ago(f.last)}${ago(f.last) === 'now' ? '' : ' ago'}`), b);
   }));
 }
-let frequent: { cwd: string; sessions: number; last: number }[] = [];
+let frequent: { cwd: string; days: number; last: number }[] = [];
 
 // ---------- the splitter between the terminal and the question pane ----------
 function setupSplitter(): void {

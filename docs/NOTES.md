@@ -558,14 +558,18 @@ and the most recently active of them are kept). Checked on his machine (read-onl
   opened the session. cobblemon-adventure-world's TODO.md (not converted yet, another agent's job) showed "785 lines don't fit".
 - Agent rule 8: keep the repo's TODO.md in this format; `[doing: <your name>]` while working on a task; delete it when done.
 
-## "Frequently used" in the new-session form (checked live 2026-12-02, read-only on his transcripts)
+## "Frequently used" in the new-session form (checked live 2026-12-02, read-only on his files)
 
-- The "+" form lists the folders his sessions ran in over the last 30 days instead of recent sessions to resume (resuming stays under
-  Status → Show ended sessions). `src/main/frequentFolders.ts`: every top-level `~/.claude/projects/<slug>/*.jsonl` with mtime in the
-  window; its folder from a line's `"cwd"` (the slug is lossy), read from the first 64 KB, else the last 64 KB (some first lines are
-  megabytes); cached per file. Only interactive sessions count (`"entrypoint":"cli"`; `sdk-cli` = print mode / Agent SDK runs: 95
-  sessions of an experiment in a scratch folder were noise), only Windows paths (not `/home/agent` cloud sessions), not the home
-  folder, not `<repo>/scratch` or the postman folder. Ranked by sessions, then most recent; top 10; IPC `folders:frequent`, asked again
-  at most once a minute. Row: name, path, "N sessions · last used X ago", Start (a new tab there).
-- His long-lived sessions make counts low for the projects he works in most (cobblemon-adventure-world: 8 sessions in 30 days, used
-  now; majoras slm: 35, 6 days ago, ranks first).
+- The "+" form lists the folders he worked in on the most days of the last 30, instead of recent sessions to resume (resuming stays
+  under Status → Show ended sessions). Ranked by days used (the lead's call: his sessions live long, so counting sessions undercounts),
+  newest use as tiebreak; top 10; row "used N days this month · last used X ago", Start. `src/main/frequentFolders.ts`, IPC
+  `folders:frequent`, asked again at most once a minute.
+- A folder's day counts on: a transcript's start (first `"timestamp"` in its head) and its mtime (`~/.claude/projects/*/*.jsonl`,
+  top level only, mtime in the window; folder from a line's `"cwd"`, head 64 KB else tail 64 KB, cached per file); a
+  UserPromptSubmit / SessionStart in `~/.claude/fleet/events.jsonl` (hooks, since 2026-12-02; test events left out); a typed prompt in
+  Claude Code's own `~/.claude/history.jsonl` (`{display, timestamp, project, sessionId}`; 14k lines, 4 MB, read incrementally). A
+  hook's cwd follows the session's `cd` (it gave rows like "Blender/kit"), so event folders are rolled up to the nearest transcript
+  folder above them and skipped when there is none.
+- Left out: print-mode / SDK sessions (`"entrypoint":"sdk-cli"`: 95 runs of an experiment in a scratch folder), non-Windows
+  paths (`/home/agent` cloud sessions), the home folder, `<repo>/scratch`, the postman folder.
+- His list today: majoras slm 17 days, cobblemon-adventure-world 3 (a young repo), agent-mall 3, test-game 2, agent-ide 1, harbor-chat 1.
