@@ -79,6 +79,15 @@ describe('who', () => {
   });
 });
 
+describe('rename tool', () => {
+  it('writes the name file for the calling session', async () => {
+    const { listNames } = await import('../src/fleet/store');
+    expect(callTool('rename', { name: '  Solcruz   rails ' }, 'S9', dir).content[0].text).toMatch(/^Named "Solcruz rails"/);
+    expect(listNames(dir)).toEqual([expect.objectContaining({ session_id: 'S9', name: 'Solcruz rails', claude: 'pending' })]);
+    expect(callTool('rename', { name: 'a b c d e f g h' }, 'S9', dir).isError).toBe(true);
+  });
+});
+
 describe('tags', () => {
   it('stores tags per session and who filters by one', async () => {
     const { setTags, listTags } = await import('../src/fleet/store');
@@ -113,7 +122,7 @@ describe('tickets', () => {
 
 describe('MCP tools', () => {
   it('lists the six tools', () => {
-    expect(TOOLS.map((t) => t.name)).toEqual(['ask', 'close', 'who', 'wait_for', 'done_waiting', 'lock', 'unlock']);
+    expect(TOOLS.map((t) => t.name)).toEqual(['ask', 'close', 'rename', 'who', 'wait_for', 'done_waiting', 'lock', 'unlock']);
   });
   it('lock answers granted, or a place in line with the await command', () => {
     expect(callTool('lock', { resource: 'gradle', doing: 'tests' }, 'A', dir).content[0].text).toMatch(/^Granted/);
@@ -147,7 +156,7 @@ describe('the built server and CLI', () => {
     const replies = r.stdout.trim().split('\n').map((l) => JSON.parse(l));
     expect(replies.map((x) => x.id)).toEqual([1, 2, 3, 4]);
     expect(replies[0].result.protocolVersion).toBe('2025-06-18');
-    expect(replies[1].result.tools).toHaveLength(7);
+    expect(replies[1].result.tools).toHaveLength(8);
     expect(replies[2].result.content[0].text).toMatch(/^Granted/);
     expect(replies[3].error.code).toBe(-32601);
     expect(readLock(dir, 'server')!.holder).toBe('S1');

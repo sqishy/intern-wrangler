@@ -1,10 +1,11 @@
 // The fleet MCP server: one per session, over stdio (newline-delimited JSON-RPC 2.0).
 // Started by Claude Code from the --mcp-config the app writes for each hosted tab:  node out/fleet/mcp.js --session <id>
-// Tools: ask, close, who, wait_for, done_waiting, lock, unlock. Rules for agents: docs/agent-rules.md.
+// Tools: ask, close, rename, who, wait_for, done_waiting, lock, unlock. Rules for agents: docs/agent-rules.md.
 import * as path from 'node:path';
 import * as readline from 'node:readline';
+import { readClaudeSessions } from '../core/claudeSessions';
 import {
-  clearWait, closeTickets, createTicket, fleetDir, hasTag, lock, readRoster, setWait, unlock, type TicketKind,
+  cleanName, clearWait, closeTickets, createTicket, fleetDir, hasTag, lock, setName, readRoster, setWait, unlock, type TicketKind,
 } from './store';
 
 const arg = (name: string) => { const i = process.argv.indexOf(`--${name}`); return i >= 0 ? process.argv[i + 1] : undefined; };
@@ -31,6 +32,11 @@ export const TOOLS = [
     name: 'close',
     description: 'Close your open question(s) in his list, once his message answered them. Without an id, closes all of yours.',
     inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'Ticket id from ask (optional)' } } },
+  },
+  {
+    name: 'rename',
+    description: 'Give yourself a short name (2-4 words) that says what you work on, e.g. "Solcruz rails". It is shown in his app and becomes your messaging address (the app applies it with /rename when you are next idle). Call it when your task becomes clear, and again when it changes.',
+    inputSchema: { type: 'object', properties: { name: { type: 'string', description: 'The new name, 2-4 words' } }, required: ['name'] },
   },
   {
     name: 'who',
@@ -79,6 +85,15 @@ export function callTool(name: string, a: Record<string, unknown>, session = SES
     case 'close': {
       const ids = closeTickets(dir, session, 'agent', s('id') || undefined);
       return text(ids.length ? `Closed ${ids.join(', ')}.` : 'You have no open questions.');
+    }
+    case 'rename': {
+      const name = cleanName(s('name'));
+      if (!name) return text('rename needs a name.', true);
+      if (name.split(' ').length > 6) return text('Keep it short: 2-4 words.', true);
+      // Claude Code's current title, so the app can tell a later /rename typed in the session apart from this one.
+      const reg = readClaudeSessions().get(session);
+      setName(dir, session, name, reg?.nameSource === 'user' ? reg.name : null);
+      return text(`Named "${name}". The app shows it now and makes it your messaging address with /rename when you are next idle.`);
     }
     case 'who': {
       const r = readRoster(dir);

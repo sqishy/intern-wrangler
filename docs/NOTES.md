@@ -451,3 +451,12 @@ and the most recently active of them are kept). Checked on his machine (read-onl
 - Tag groups use the same order. Dragging a row into another tag's section only moves it in the order; it does not change its tags
   (a re-tag on drop would be easy to add: on drop in a section, add that tag; not done, a session can carry several tags).
 - Test runs (`--dev-control`) use `order-dev.json`, so a test never reorders his list. Test sessions are tagged "test".
+
+## Agents name themselves (checked live 2026-12-02)
+
+- Fleet tool `rename(name)` (2-4 words, at most 6): writes `names/<own session>.json` like the app's Rename (pending), with
+  `claude_before` from Claude Code's registry when the session already has a user-set name. The app's existing sync then types
+  `/rename` into the (hosted) session when it is idle with an empty input box, which also sets the messaging address. Agent rule 6:
+  name yourself when the task is clear and again when it changes. Live: a test session called it mid-turn ("Rename tool test"); the
+  name showed at once and was synced (custom-title written) after its turn ended.
+- Sessions started before the build keep the old tool list (each session's MCP server is started with it).

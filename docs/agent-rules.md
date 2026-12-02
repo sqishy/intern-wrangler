@@ -19,3 +19,5 @@ what you need. Keep to these rules.
 5. **Messaging another session: look its address up first.** Call `who` right before every SendMessage and use the session's
    `to:` address from it. Addresses change when a session is renamed (the old name stops working), so never reuse a name from
    earlier in your conversation or from a message.
+6. **Name yourself.** When your task becomes clear, call `rename` with a short name (2-4 words) that says what you work on, and
+   again when the task changes. The name shows in his app and becomes your messaging address.
