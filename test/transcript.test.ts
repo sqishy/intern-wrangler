@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  applyHookEvent, applyRawLine, deriveStatus, endsInQuestion, lineMatters, newSession, parseOptions, questionLine, sameEvent, ticketFor,
+  applyHookEvent, applyRawLine, deriveStatus, endsInQuestion, isRunning, lineMatters, newSession, parseOptions, questionLine, sameEvent, ticketFor,
 } from '../src/core/transcript';
 
 // Lines shaped like real Claude Code 2.1 transcript lines (trimmed to the fields that matter).
@@ -250,5 +250,23 @@ describe('background tasks', () => {
     expect(s.backgroundTasks).toBe(2);
     applyHookEvent(s, { ts: T0 + 5000, event: 'Stop', session_id: 'S', background_tasks: [] });
     expect(s.backgroundTasks).toBe(0);
+  });
+});
+
+describe('running or not', () => {
+  it('takes the claude pid from any event, newest wins', () => {
+    const s = newSession('S');
+    applyHookEvent(s, { ts: T0, event: 'SessionStart', session_id: 'S', claude_pid: 111, claude_started: 5 });
+    applyHookEvent(s, { ts: T0 - 10, event: 'Stop', session_id: 'S', claude_pid: 99, claude_started: 1 });
+    expect([s.pid, s.pidStarted]).toEqual([111, 5]);
+  });
+  it('hosted: the pty decides; else the process; with none known, only recent transcripts', () => {
+    const now = T0 + 3600_000;
+    expect(isRunning({ liveness: 'dead', lastActivity: now }, true, now)).toBe(true);
+    expect(isRunning({ liveness: 'alive', lastActivity: 0 }, false, now)).toBe(false);
+    expect(isRunning({ liveness: 'alive', lastActivity: 0 }, null, now)).toBe(true);
+    expect(isRunning({ liveness: 'dead', lastActivity: now }, null, now)).toBe(false);
+    expect(isRunning({ liveness: 'unknown', lastActivity: now - 5 * 60_000 }, null, now)).toBe(true);
+    expect(isRunning({ liveness: 'unknown', lastActivity: now - 15 * 60_000 }, null, now)).toBe(false);
   });
 });

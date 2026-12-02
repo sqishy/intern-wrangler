@@ -68,5 +68,22 @@ describe('FleetWatcher', () => {
     expect(snap.sessions[0].context!.pct).toBe(75);
     expect(snap.sessions[0].contextLevel).toBe('amber');
     expect(snap.limits.map((l) => [l.label, l.pct])).toEqual([['Week', 80]]);
+
+    // The claude process: alive while pidAlive says so; when it dies the session has ended and its question goes.
+    w.stop();
+    let alive = true;
+    const w2 = new FleetWatcher({ ...w.opts, pidAlive: () => alive });
+    w = w2;
+    fs.appendFileSync(events, JSON.stringify({ ts: Date.now() + 9000, event: 'Stop', session_id: 'S1', claude_pid: 4242, claude_started: 1, last_assistant_message: 'Tea or coffee?' }) + '\n');
+    const live = nextSnapshot(w2, (s) => s.sessions[0]?.liveness === 'alive');
+    w2.start();
+    snap = await live;
+    expect(snap.tickets).toHaveLength(1);
+    alive = false;
+    const dead = nextSnapshot(w2, (s) => s.sessions[0]?.liveness === 'dead');
+    w2.rescan();
+    snap = await dead;
+    expect(snap.sessions[0].status).toBe('ended');
+    expect(snap.tickets).toEqual([]);
   });
 });

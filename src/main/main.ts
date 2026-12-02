@@ -5,6 +5,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { FleetWatcher, defaultWatcherOptions, type Snapshot } from '../core/fleetWatcher';
 import { PtyHost, type HostedTab } from './ptyHost';
+import { PidChecker } from './procs';
+import { isRunning } from '../core/transcript';
 import { closeDerived, closeTickets, fleetDir, pruneTickets, readLock, releaseSession, unlock, writeRoster, type RosterEntry } from '../fleet/store';
 import { CpuLog } from './cpuLog';
 import { startDevControl } from './devControl';
@@ -89,7 +91,7 @@ function releaseEnded(sessionId: string, name: string): void {
 let rosterKey = '';
 /** The fleet's sessions for the `who` tool, written when they change. */
 function updateRoster(snap: Snapshot, hosted: Set<string>): void {
-  const sessions: RosterEntry[] = snap.sessions.filter((s) => s.status !== 'ended').map((s) => ({
+  const sessions: RosterEntry[] = snap.sessions.filter((s) => isRunning(s, hosted.has(s.sessionId) ? true : null, Date.now())).map((s) => ({
     id: s.sessionId, title: s.title ?? s.project, folder: s.cwd, state: s.status, hosted: hosted.has(s.sessionId), last_activity: s.lastActivity,
   }));
   const key = JSON.stringify(sessions.map((s) => [s.id, s.title, s.state, s.hosted]));
@@ -203,7 +205,9 @@ app.whenReady().then(async () => {
   try { fresh = (await ptys.start()).fresh; } catch (e) { console.error(`[host] ${e}`); dialog.showErrorBox('Agent IDE', `The session host could not start: ${e}`); }
   createWindow();
 
-  const watcher = new FleetWatcher({ ...defaultWatcherOptions(), stalledAfterMs: Number(flagValue('stalled-min') ?? 10) * 60_000 });
+  // Running or not: the claude process of each session (pid from the hooks), checked cheaply; start times now and then.
+  const pids = new PidChecker(60_000, () => watcher.rescan());
+  const watcher = new FleetWatcher({ ...defaultWatcherOptions(), stalledAfterMs: Number(flagValue('stalled-min') ?? 10) * 60_000, pidAlive: pids.alive });
   watcher.on('snapshot', (snap: Snapshot, initial: boolean) => {
     lastSnapshot = snap;
     updateRoster(snap, new Set(ptys.list().filter((t) => t.alive).map((t) => t.sessionId)));

@@ -155,3 +155,10 @@ button, input { font-family: inherit; }
 .res .line .pos { width: 18px; color: var(--muted); }
 .res .mono { font-family: var(--mono); font-weight: 600; }
 .empty-big { padding: 24px; border-radius: 10px; border: 1px dashed #3a3e45; color: var(--soft); font-size: 14px; }
+
+/* ended sessions behind a toggle at the bottom of the Status column */
+.ended-toggle { margin: 10px 8px 4px; padding: 6px 10px; border-radius: 6px; border: 1px solid #343840; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; text-align: left; }
+.ended-toggle:hover { color: var(--soft); }
+.ended-row { opacity: .55; align-items: center; }
+.ended-row:hover { opacity: .85; }
+.ended-resume { flex: 0 0 auto; padding: 4px 10px; border-radius: 6px; border: 1px solid #4b5059; background: transparent; color: #c9ccd1; font-size: 12px; cursor: pointer; }

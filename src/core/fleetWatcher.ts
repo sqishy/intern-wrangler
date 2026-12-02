@@ -7,7 +7,7 @@ import * as path from 'node:path';
 import { LineTailer } from './tail';
 import {
   applyHookEvent, applyRawLine, deriveStatus, newSession, sameEvent, ticketFor,
-  type HookEvent, type SessionState, type Status, type Ticket,
+  type HookEvent, type Liveness, type SessionState, type Status, type Ticket,
 } from './transcript';
 import { listLocks, listTickets, listWaits, type LockFile, type TicketFile, type WaitFile } from '../fleet/store';
 import { buildQueue, type Chain, type QSession, type ResourceView } from './queue';
@@ -27,6 +27,8 @@ export interface WatcherOptions {
   rescanMs: number;
   /** Changed files are processed at most this often. */
   debounceMs: number;
+  /** Is this claude process (pid + start time) still running? null = cannot tell. Injected by the app (needs the OS). */
+  pidAlive?: (pid: number, started: number | null) => boolean | null;
 }
 
 export function defaultWatcherOptions(): WatcherOptions {
@@ -65,6 +67,8 @@ export interface SessionView {
   /** In the middle of a turn (working, or stopped at a permission prompt). */
   midTurn: boolean;
   backgroundTasks: number;
+  liveness: Liveness;
+  pid: number | null;
 }
 
 export interface Snapshot { at: number; sessions: SessionView[]; tickets: Ticket[]; limits: LimitView[]; chains: Chain[]; resources: ResourceView[] }
@@ -295,6 +299,13 @@ export class FleetWatcher extends EventEmitter {
     for (const [file, t] of this.sessions) {
       const s = t.state;
       if (s.lastActivity === 0) continue;
+      // A known claude process that is gone means the session ended (also when it crashed and sent no SessionEnd).
+      let liveness: Liveness = s.ended ? 'dead' : 'unknown';
+      if (!s.ended && s.pid != null && this.opts.pidAlive) {
+        const a = this.opts.pidAlive(s.pid, s.pidStarted);
+        if (a === true) liveness = 'alive';
+        if (a === false) { s.ended = true; s.endedAt = now; s.permission = null; liveness = 'dead'; }
+      }
       let status: SessionView['status'] = deriveStatus(s, now, { stalledAfterMs: this.opts.stalledAfterMs });
       const asked = openAgent.get(s.sessionId) ?? [];
       const wait = waitOf.get(s.sessionId) ?? null;
@@ -311,6 +322,7 @@ export class FleetWatcher extends EventEmitter {
         currentTool: s.currentTool, lastAssistantText: s.lastAssistantText, lastPrompt: s.lastPrompt,
         model: s.model, contextTokens: s.contextTokens, context, contextLevel: levelFor(context?.pct), interrupted: s.interrupted,
         midTurn: !s.ended && (s.phase === 'working' || !!s.permission), backgroundTasks: s.backgroundTasks,
+        liveness, pid: s.pid,
       });
       // Tickets: the agent's own (from ask) win; otherwise the one derived from the transcript, unless he closed it.
       for (const a of asked) {
@@ -336,7 +348,7 @@ export class FleetWatcher extends EventEmitter {
     const snap = this.snapshot(now);
     // Skip identical snapshots (ignoring time) so the renderer only redraws on change; a forced publish
     // still goes out so "since" labels and the stalled clock move.
-    const key = JSON.stringify(snap.sessions.map((s) => [s.sessionId, s.status, s.lastActivity, s.title, s.currentTool, s.context?.tokens, s.context?.pct])) +
+    const key = JSON.stringify(snap.sessions.map((s) => [s.sessionId, s.status, s.liveness, s.lastActivity, s.title, s.currentTool, s.context?.tokens, s.context?.pct])) +
       JSON.stringify(snap.tickets.map((t) => [t.key, t.kind, t.since])) + JSON.stringify(snap.limits) +
       JSON.stringify(snap.chains.map((c) => [c.from, c.verdict, c.steps.length])) + JSON.stringify(snap.resources.map((r) => [r.key, r.holderId, r.queue.length, r.stuck]));
     if (!force && key === this.lastSnapshotKey) return;

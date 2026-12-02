@@ -5,6 +5,7 @@ import { WebglAddon } from '@xterm/addon-webgl';
 import type { Snapshot, SessionView } from '../core/fleetWatcher';
 import type { Ticket } from '../core/transcript';
 import { formatContext, formatReset, type ContextUse, type Level } from '../core/usage';
+import { isRunning } from '../core/transcript';
 import { keysForItem, parseMenu } from '../core/promptMenu';
 
 interface HostedTab { id: string; sessionId: string; cwd: string; pid: number; alive: boolean; exitCode: number | null; cols: number; rows: number }
@@ -181,7 +182,7 @@ async function newTab(cwd: string | null, extraArgs: string[] = []): Promise<Hos
  */
 const attaching = new Set<string>();
 async function attachTab(tab: HostedTab): Promise<void> {
-  if (tabs.has(tab.id) || attaching.has(tab.id)) return;
+  if (tabs.has(tab.id) || attaching.has(tab.id) || closedTabs.has(tab.id)) return;
   attaching.add(tab.id);
   try {
     // The same session in a dead tab (its host was updated or restarted, and it was resumed): the new tab replaces it.
@@ -200,9 +201,11 @@ async function attachTab(tab: HostedTab): Promise<void> {
   }
 }
 
+const closedTabs = new Set<string>(); // closed here: the host may still list them until they have exited
 function closeTab(id: string): void {
   const t = tabs.get(id);
   if (!t) return;
+  closedTabs.add(id);
   ide.kill(id);
   t.term.dispose();
   t.pane.remove();
@@ -224,7 +227,9 @@ function select(s: typeof selected): void {
 }
 
 // ---------- render ----------
-interface Row { key: string; name: string; status: string; since: number; detail: string; hosted: Tab | null; view: SessionView | null }
+interface Row { key: string; name: string; status: string; since: number; detail: string; hosted: Tab | null; view: SessionView | null; running: boolean }
+let runningIds = new Set<string>(); // sessions shown as running (the waiting list follows the same rule)
+let showEnded = false;
 
 function rows(): Row[] {
   const out: Row[] = [];
@@ -239,11 +244,12 @@ function rows(): Row[] {
     else if ((status === 'other' || status === 'blocked') && s.waitsOn) detail = waitText(s.waitsOn);
     else if (s.interrupted) detail = 'Interrupted by you';
     else detail = (s.lastAssistantText ?? s.lastPrompt ?? '').split('\n').find((l) => l.trim()) ?? '';
-    out.push({ key: s.sessionId, name: displayName(s), status, since: status === 'you' || status === 'finished' ? s.phaseSince || s.lastActivity : s.lastActivity, detail, hosted, view: s });
+    const running = isRunning(s, hosted ? hosted.alive : null, Date.now());
+    out.push({ key: s.sessionId, name: displayName(s), status: running || status === 'exited' ? status : 'ended', since: status === 'you' || status === 'finished' ? s.phaseSince || s.lastActivity : s.lastActivity, detail, hosted, view: s, running });
   }
   for (const t of tabs.values()) {
     if (seen.has(t.sessionId)) continue;
-    out.push({ key: t.sessionId, name: shortPath(t.cwd), status: t.alive ? 'starting' : 'exited', since: Date.now(), detail: 'No prompt yet', hosted: t, view: null });
+    out.push({ key: t.sessionId, name: shortPath(t.cwd), status: t.alive ? 'starting' : 'exited', since: Date.now(), detail: 'No prompt yet', hosted: t, view: null, running: t.alive });
   }
   return out;
 }
@@ -251,8 +257,12 @@ function shortPath(p: string): string { return p.split(/[\\/]/).filter(Boolean).
 
 function render(): void {
   const now = Date.now();
-  const all = rows();
-  $('session-count').textContent = `${all.length} sessions`;
+  const everything = rows();
+  // Only running sessions are listed (and counted); the rest sit behind "Show ended sessions".
+  const all = everything.filter((r) => r.running);
+  const endedRows = everything.filter((r) => !r.running);
+  runningIds = new Set(all.map((r) => r.key));
+  $('session-count').textContent = `${all.length} running`;
 
   // summary pills
   const sum = $('summary');
@@ -291,7 +301,37 @@ function render(): void {
     b.onclick = () => r.hosted ? select({ kind: 'tab', id: r.hosted.id }) : select({ kind: 'external', sessionId: r.key });
     return b;
   }));
-  if (!all.length) list.append(h('p', { class: 'empty' }, 'No sessions active in the last 24 hours.'));
+  if (!all.length) list.append(h('p', { class: 'empty' }, 'No session is running.'));
+  // Ended sessions: hidden by default; shown greyed, each with Resume.
+  if (endedRows.length) {
+    const toggle = h('button', { type: 'button', class: 'ended-toggle', 'aria-expanded': String(showEnded) },
+      `${showEnded ? 'Hide' : 'Show'} ended sessions (${endedRows.length})`);
+    toggle.onclick = () => { showEnded = !showEnded; render(); };
+    list.append(toggle);
+    if (showEnded) {
+      for (const r of endedRows.sort((a, b) => (b.view?.lastActivity ?? 0) - (a.view?.lastActivity ?? 0))) {
+        const cwd = r.view?.cwd ?? r.hosted?.cwd ?? null;
+        const unsure = r.view?.liveness === 'unknown' && !r.hosted; // no process known: it might still be open somewhere
+        const asked = resumeAsked.has(r.key);
+        const resume = h('button', { type: 'button', class: 'ended-resume', title: `claude --resume ${r.key}` },
+          unsure && asked ? 'Closed elsewhere? Resume' : 'Resume');
+        resume.onclick = (e) => {
+          e.stopPropagation();
+          if (unsure && !asked) { resumeAsked.add(r.key); render(); return; }
+          resumeAsked.delete(r.key);
+          void resumeTab(r.key, cwd);
+        };
+        const row = h('div', { class: 'row ended-row', title: unsure ? 'No running process is known for this session; it was last active ' + ago(r.view?.lastActivity ?? 0, now) + ' ago' : 'Ended' },
+          dot('#5f646c'),
+          h('span', { class: 'row-body' },
+            h('span', { class: 'row-top' }, h('span', { class: 'row-name' }, r.name), h('span', { class: 'row-since' }, ago(r.view?.lastActivity ?? r.since, now))),
+            h('span', { class: 'row-detail' }, r.detail)),
+          resume);
+        row.onclick = () => r.hosted ? select({ kind: 'tab', id: r.hosted.id }) : select({ kind: 'external', sessionId: r.key });
+        list.append(row);
+      }
+    }
+  }
 
   // tab strip
   const strip = $('tab-strip');
@@ -342,7 +382,8 @@ const sentLog: string[] = [];
 const resumeAsked = new Set<string>(); // external sessions whose "Open it here" was clicked once (asks to confirm)
 let paneSig = ''; // what the question pane currently shows; rebuilt only when this changes (keeps the text box's focus)
 
-function visibleTickets(): Ticket[] { return snap.tickets; }
+/** Questions of running sessions only: a session that ended can no longer be answered. */
+function visibleTickets(): Ticket[] { return snap.tickets.filter((t) => runningIds.has(t.sessionId)); }
 function nameOf(sid: string): string { const s = snap.sessions.find((x) => x.sessionId === sid); return s ? displayName(s) : sid.slice(0, 8); }
 function logSent(line: string): void {
   sentLog.unshift(line);
@@ -520,6 +561,8 @@ function screenChanged(id: string): void {
 async function resumeTab(sessionId: string, cwd: string | null): Promise<HostedTab> {
   const size = termSize();
   const tab = await ide.spawn({ cwd: cwd ?? defaults.cwd, resume: sessionId, ...size });
+  const old = [...tabs.values()].find((x) => x.sessionId === sessionId && !x.alive);
+  if (old) { ide.kill(old.id); old.term.dispose(); old.pane.remove(); tabs.delete(old.id); } // the resumed tab replaces the dead one
   const t = tabs.get(tab.id) ?? createTerminal(tab, size);
   select({ kind: 'tab', id: t.id });
   return tab;

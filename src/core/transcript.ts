@@ -28,7 +28,10 @@ export interface SessionState {
   model: string | null; // model of the newest real assistant message
   contextTokens: number | null; // prompt size of the newest assistant message (input + cache read + cache write)
   contextAt: number; // when contextTokens was last set
-  backgroundTasks: number; // background shells / agents still running at the last Stop (from the hook's background_tasks)
+  backgroundTasks: number;
+  pid: number | null; // the claude process, from the hooks
+  pidStarted: number | null;
+  pidAt: number; // time of the event that told us // background shells / agents still running at the last Stop (from the hook's background_tasks)
   steps: Step[]; // the last few things that happened (prompt, tool calls, text), oldest first, for the question pane's run-up
 }
 
@@ -44,7 +47,7 @@ export function newSession(sessionId: string): SessionState {
   return {
     sessionId, cwd: null, title: null, aiTitle: null, customTitle: null, agentName: null,
     lastActivity: 0, lastLineAt: 0, phase: 'idle', phaseSince: 0, currentTool: null, currentToolInput: null, lastAssistantText: null,
-    lastPrompt: null, endedInQuestion: false, interrupted: false, permission: null, ended: false, endedAt: 0, model: null, contextTokens: null, contextAt: 0, backgroundTasks: 0, steps: [],
+    lastPrompt: null, endedInQuestion: false, interrupted: false, permission: null, ended: false, endedAt: 0, model: null, contextTokens: null, contextAt: 0, backgroundTasks: 0, pid: null, pidStarted: null, pidAt: 0, steps: [],
   };
 }
 
@@ -211,6 +214,8 @@ export interface HookEvent {
   reason?: string;
   last_assistant_message?: string; // Stop
   background_tasks?: unknown[]; // Stop
+  claude_pid?: number; // the claude process (hook walks up to it); with its start time, to tell pid reuse apart
+  claude_started?: number;
 }
 
 const NEEDS_USER = new Set(['permission_prompt', 'elicitation_dialog', 'agent_needs_input']);
@@ -218,6 +223,8 @@ const NEEDS_USER = new Set(['permission_prompt', 'elicitation_dialog', 'agent_ne
 export function applyHookEvent(s: SessionState, e: HookEvent): void {
   s.lastActivity = Math.max(s.lastActivity, e.ts);
   if (e.cwd && !s.cwd) s.cwd = e.cwd;
+  // The process is known from any event, in any order: keep the newest.
+  if (typeof e.claude_pid === 'number' && e.ts >= s.pidAt) { s.pid = e.claude_pid; s.pidStarted = e.claude_started ?? null; s.pidAt = e.ts; }
   // Events and transcript lines are read from two files, so they can arrive out of order (always at start-up).
   // A transcript line newer than the event already says what happened after it.
   if (e.event !== 'SessionEnd' && e.event !== 'SessionStart' && e.ts < s.lastLineAt) return;
@@ -389,4 +396,19 @@ export function sameEvent(prev: HookEvent | undefined, e: HookEvent): boolean {
   if (!prev) return false;
   return prev.session_id === e.session_id && prev.event === e.event && prev.notification_type === e.notification_type &&
     prev.source === e.source && prev.reason === e.reason && Math.abs(e.ts - prev.ts) < 2000;
+}
+
+/** Is the session's claude process running? alive / dead (ended, or its process is gone) / unknown (no process known). */
+export type Liveness = 'alive' | 'dead' | 'unknown';
+
+/**
+ * Whether a session counts as running, for the Status column and the waiting list: a hosted session while its pty is alive; any
+ * other while its claude process is alive; with no process known (closed before the hooks recorded pids), only if its
+ * transcript was written in the last `recentMs`.
+ */
+export function isRunning(v: { liveness: Liveness; lastActivity: number }, hostedAlive: boolean | null, now: number, recentMs = 10 * 60_000): boolean {
+  if (hostedAlive !== null) return hostedAlive;
+  if (v.liveness === 'alive') return true;
+  if (v.liveness === 'dead') return false;
+  return now - v.lastActivity < recentMs;
 }
