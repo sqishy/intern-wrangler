@@ -14,6 +14,7 @@ interface IdeApi {
   fleet(): Promise<Snapshot | null>;
   onSnapshot(cb: (s: Snapshot) => void): () => void;
   onOpenTicket(cb: (sessionId: string) => void): () => void;
+  onLog(cb: (line: string) => void): () => void;
   spawn(o: { cwd?: string; resume?: string; cols?: number; rows?: number; extraArgs?: string[] }): Promise<HostedTab>;
   write(id: string, data: string): void;
   send(id: string, text: string): Promise<boolean>;
@@ -44,7 +45,7 @@ const SUMMARY_ORDER = ['you', 'working', 'other', 'blocked', 'stalled', 'finishe
 const KIND_LABEL: Record<string, string> = { decision: 'Decision', permission: 'Permission', review: 'Review' };
 
 // ---------- state ----------
-interface Tab { id: string; sessionId: string; cwd: string; alive: boolean; term: Terminal; fit: FitAddon; pane: HTMLDivElement; renderer: 'webgl' | 'dom' }
+interface Tab { id: string; sessionId: string; cwd: string; alive: boolean; term: Terminal; fit: FitAddon; pane: HTMLDivElement; renderer: 'webgl' | 'dom'; gl: WebglAddon | null; glFailed: boolean }
 const tabs = new Map<string, Tab>();
 let snap: Snapshot = { at: Date.now(), sessions: [], tickets: [], limits: [], chains: [], resources: [] };
 let selected: { kind: 'tab'; id: string } | { kind: 'external'; sessionId: string } | null = null;
@@ -88,6 +89,28 @@ function termSize(): { cols: number; rows: number } {
   return vis ? { cols: vis.term.cols, rows: vis.term.rows } : { cols: 120, rows: 36 };
 }
 
+/** WebGL on for the tab on screen, off (disposed, freeing its context) for hidden ones. */
+function setGl(t: Tab, on: boolean): void {
+  if (defaults.renderer !== 'webgl' || t.glFailed) on = false;
+  if (on && !t.gl) {
+    try {
+      const gl = new WebglAddon();
+      gl.onContextLoss(() => { gl.dispose(); if (t.gl === gl) { t.gl = null; t.renderer = 'dom'; } ide.log(`[term] ${t.id}: WebGL context lost, DOM renderer until shown again`); });
+      t.term.loadAddon(gl);
+      t.gl = gl;
+      t.renderer = 'webgl';
+    } catch (e) {
+      t.glFailed = true;
+      ide.log(`[term] ${t.id}: WebGL failed (${e}); DOM renderer`);
+    }
+    ide.log(`[term] ${t.id}: renderer active: ${t.renderer}`);
+  } else if (!on && t.gl) {
+    t.gl.dispose();
+    t.gl = null;
+    t.renderer = 'dom';
+  }
+}
+
 function createTerminal(tab: HostedTab, size: { cols: number; rows: number }): Tab {
   const pane = h('div', { class: 'term-pane' }) as HTMLDivElement;
   $('term-host').append(pane);
@@ -100,19 +123,10 @@ function createTerminal(tab: HostedTab, size: { cols: number; rows: number }): T
   const fit = new FitAddon();
   term.loadAddon(fit);
   term.open(pane);
-  let renderer: 'webgl' | 'dom' = 'dom';
-  if (defaults.renderer === 'webgl') {
-    try {
-      const gl = new WebglAddon();
-      gl.onContextLoss(() => { gl.dispose(); t.renderer = 'dom'; ide.log(`[term] ${tab.id}: WebGL context lost, DOM renderer now`); });
-      term.loadAddon(gl);
-      renderer = 'webgl';
-    } catch (e) {
-      ide.log(`[term] ${tab.id}: WebGL failed (${e}); DOM renderer`);
-    }
-  }
-  ide.log(`[term] ${tab.id}: renderer active: ${renderer}`);
-  const t: Tab = { id: tab.id, sessionId: tab.sessionId, cwd: tab.cwd, alive: true, term, fit, pane, renderer };
+  // The WebGL renderer is attached only while the tab is on screen (setGl): Chromium allows about 16 live WebGL contexts
+  // per page, so one per tab would run out with many tabs. Hidden tabs keep their buffer and render with the DOM renderer.
+  const renderer: 'webgl' | 'dom' = 'dom';
+  const t: Tab = { id: tab.id, sessionId: tab.sessionId, cwd: tab.cwd, alive: true, term, fit, pane, renderer, gl: null, glFailed: false };
 
   // Keys: Ctrl+C copies when text is selected (otherwise it goes through as an interrupt),
   // Ctrl+V pastes (the browser fires paste), Shift+Enter is a newline in Claude's input (Esc+Enter).
@@ -265,7 +279,10 @@ function render(): void {
 
   // terminal area: hosted terminal or read-only view
   const ro = $('readonly');
-  for (const t of tabs.values()) t.pane.hidden = !(selected?.kind === 'tab' && selected.id === t.id);
+  for (const t of tabs.values()) {
+    t.pane.hidden = !(selected?.kind === 'tab' && selected.id === t.id);
+    setGl(t, !t.pane.hidden);
+  }
   const sel = selected;
   const cur = sel?.kind === 'tab' ? all.find((r) => r.hosted?.id === sel.id) : sel ? all.find((r) => r.key === sel.sessionId) : undefined;
   const bar = $('cur-bar');
@@ -694,6 +711,7 @@ async function main(): Promise<void> {
   $('view-queue').onclick = () => { view = 'queue'; render(); };
 
   ide.onSnapshot((s) => { snap = s; render(); if (!recent.hidden) renderRecent(); });
+  ide.onLog((line) => logSent(line));
   ide.onOpenTicket((sid) => { openTicket = sid; const t = tabBySession(sid); select(t ? { kind: 'tab', id: t.id } : { kind: 'external', sessionId: sid }); });
   const first = await ide.fleet();
   if (first) snap = first;
@@ -705,7 +723,7 @@ async function main(): Promise<void> {
 // Hooks for automated checks (dev control port).
 window.__dev = {
   newTab: async (cwd: string | null, extraArgs: string[]) => newTab(cwd, extraArgs),
-  renderers: () => [...tabs.values()].map((t) => ({ id: t.id, renderer: t.renderer, cols: t.term.cols, rows: t.term.rows })),
+  renderers: () => [...tabs.values()].map((t) => ({ id: t.id, renderer: t.renderer, gl: !!t.gl, hidden: t.pane.hidden, cols: t.term.cols, rows: t.term.rows })),
   screenText: (id: string) => {
     const t = tabs.get(id); if (!t) return null;
     const b = t.term.buffer.active; const out: string[] = [];

@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('ide', {
   fleet: () => ipcRenderer.invoke('fleet:get'),
   onSnapshot: on('fleet:snapshot'),
   onOpenTicket: on('ui:openTicket'),
+  onLog: on('ui:log'),
   spawn: (opts: { cwd?: string; resume?: string; cols?: number; rows?: number; extraArgs?: string[] }) => ipcRenderer.invoke('pty:spawn', opts),
   write: (id: string, data: string) => ipcRenderer.send('pty:write', id, data),
   send: (id: string, text: string) => ipcRenderer.invoke('pty:send', id, text),

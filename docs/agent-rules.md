@@ -12,6 +12,7 @@ what you need. Keep to these rules.
    as you are done, also when you fail or stop. If you are put in line, run the command `lock` gives you as a background
    command, then end your turn or do other work; you are woken when it is yours. Never use a resource you have not been
    granted.
-3. **Say when you wait on another session.** If you cannot go on until another session delivers something, call `wait_for`
-   with its name and what you need, and `done_waiting` when it arrives.
+3. **Say when you wait on another session.** If you cannot go on until another session delivers something, find it with
+   `who` (it lists the fleet's sessions), call `wait_for` with its 8-character id and what you need, and `done_waiting` when
+   it arrives.
 4. Do not hold a resource while you wait for the user: unlock first, ask, and lock again afterwards.

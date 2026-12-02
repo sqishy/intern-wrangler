@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { closeDerived, closeTickets, createTicket, listTickets, listWaits, lock, readLock, unlock } from '../src/fleet/store';
+import { closeDerived, closeTickets, createTicket, listTickets, listWaits, lock, readLock, releaseSession, unlock, writeRoster } from '../src/fleet/store';
 import { callTool, TOOLS } from '../src/fleet/mcp';
 import { buildQueue, resolveAgent, type QSession } from '../src/core/queue';
 
@@ -52,6 +52,33 @@ describe('locks', () => {
   }, 30_000);
 });
 
+describe('a session that ends', () => {
+  it('gives its resources to the next in line and leaves every line', () => {
+    lock(dir, 'a', 'X', 'x'); lock(dir, 'a', 'Y', 'y');
+    lock(dir, 'b', 'Z', 'z'); lock(dir, 'b', 'X', 'x2');
+    const r = releaseSession(dir, 'X');
+    expect(r).toEqual([{ resource: 'a', held: true, next: 'Y' }, { resource: 'b', held: false, next: null }]);
+    expect(readLock(dir, 'a')!.holder).toBe('Y');
+    expect(readLock(dir, 'b')!.queue).toEqual([]);
+    expect(listWaits(dir).map((w) => w.session_id)).not.toContain('X');
+    expect(releaseSession(dir, 'X')).toEqual([]);
+  });
+});
+
+describe('who', () => {
+  it('lists the roster the app writes, marking the caller', () => {
+    expect(callTool('who', {}, 'A', dir).content[0].text).toMatch(/not running/);
+    writeRoster(dir, [
+      { id: 'aaaaaaaa-1111', title: 'Roads', folder: 'C:/x', state: 'working', hosted: true, last_activity: 1 },
+      { id: 'bbbbbbbb-2222', title: 'Rails', folder: 'C:/y', state: 'you', hosted: true, last_activity: 1 },
+    ]);
+    const t = callTool('who', {}, 'bbbbbbbb-2222', dir).content[0].text;
+    expect(t).toMatch(/^2 sessions/);
+    expect(t).toContain('aaaaaaaa  Roads  [working]  C:/x');
+    expect(t).toContain('bbbbbbbb (you)  Rails');
+  });
+});
+
 describe('tickets', () => {
   it('agents ask and close; the user can close too; derived closes are remembered', () => {
     const t = createTicket(dir, { session_id: 'A', kind: 'decision', title: 'Inn roof', question: 'Which?', options: ['a', 'b'] });
@@ -67,7 +94,7 @@ describe('tickets', () => {
 
 describe('MCP tools', () => {
   it('lists the six tools', () => {
-    expect(TOOLS.map((t) => t.name)).toEqual(['ask', 'close', 'wait_for', 'done_waiting', 'lock', 'unlock']);
+    expect(TOOLS.map((t) => t.name)).toEqual(['ask', 'close', 'who', 'wait_for', 'done_waiting', 'lock', 'unlock']);
   });
   it('lock answers granted, or a place in line with the await command', () => {
     expect(callTool('lock', { resource: 'gradle', doing: 'tests' }, 'A', dir).content[0].text).toMatch(/^Granted/);
@@ -101,7 +128,7 @@ describe('the built server and CLI', () => {
     const replies = r.stdout.trim().split('\n').map((l) => JSON.parse(l));
     expect(replies.map((x) => x.id)).toEqual([1, 2, 3, 4]);
     expect(replies[0].result.protocolVersion).toBe('2025-06-18');
-    expect(replies[1].result.tools).toHaveLength(6);
+    expect(replies[1].result.tools).toHaveLength(7);
     expect(replies[2].result.content[0].text).toMatch(/^Granted/);
     expect(replies[3].error.code).toBe(-32601);
     expect(readLock(dir, 'server')!.holder).toBe('S1');

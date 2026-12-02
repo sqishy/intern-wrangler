@@ -179,3 +179,25 @@ renderer offers "N tabs were open when the app last closed: Resume all". Checked
 
 Gotcha found: a tab opened while another is selected had its xterm at the default 80x24 while the pty was 120x36 (it never got fitted
 while hidden), so its screen was garbled until shown. New tabs now start at the size of the terminal on screen.
+
+## Follow-ups to steps 3 and 4 (checked live 2026-12-02)
+
+- **`who`** lists the fleet from `~/.claude/fleet/sessions.json`, a roster the app writes when the sessions' ids, titles or states change
+  (`{written, sessions: [{id, title, folder, state, hosted, last_activity}]}`; ended sessions left out). Without the app running there is
+  no roster and `who` says so. Live: A called `who`, found B by its title, called `wait_for` with B's 8-character id; the Queue showed
+  "A → waits for the colour choice from → B (Waiting on you)", Blocked, with "Answer it" (it opens the question). After the answer B closed
+  its ticket and finished, and A's line turned "has stopped" until A called `done_waiting`.
+- **Locks of ended sessions are released** by the app: when a hosted tab's claude exits (tab closed, app quit) or a SessionEnd is seen,
+  `releaseSession` gives each held resource to the next in line, takes the session out of every line and drops its wait; the Sent list
+  says so ("X ended holding R: released to the next in line."). Live: closing A's tab handed `scratch-test2` to B, whose `fleet await`
+  exited and woke it. A *finished* session that still holds a lock is not released: its line shows Blocked ("has stopped").
+- **WebGL only on the visible tab.** Each tab's WebGL addon is attached when the tab is shown and disposed when hidden, so at most one
+  WebGL context is live (Chromium allows ~16 per page). Hidden tabs keep their buffer and use the DOM renderer.
+- **Toasts.** Windows shows toasts from an unpackaged app only through a Start-menu shortcut that carries the AppUserModelID. The app now
+  writes `%APPDATA%/Microsoft/Windows/Start Menu/Programs/Agent IDE.lnk` (target electron.exe with this folder, id `agent-ide`; it also
+  starts the app) when it is missing or points elsewhere. Even so, his toasts are dropped: Electron reports "shown" then "failed: Settings
+  prevent the notification type from being delivered" (HRESULT 0x803E0114), and `HKCU/Software/Microsoft/Windows/CurrentVersion/
+  PushNotifications` has `ToastEnabled = 0`, i.e. notifications are off for the whole account. Not changed (his setting). As a fallback
+  the app flashes its taskbar button when something new waits on him and the window is not focused.
+- Reading the notification database to check toasts: copy `%LOCALAPPDATA%/Microsoft/Windows/Notifications/wpndatabase.db` (+ -wal, -shm)
+  and open the copy with sqlite; never open the live file.

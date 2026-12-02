@@ -1,10 +1,10 @@
 // The fleet MCP server: one per session, over stdio (newline-delimited JSON-RPC 2.0).
 // Started by Claude Code from the --mcp-config the app writes for each hosted tab:  node out/fleet/mcp.js --session <id>
-// Tools: ask, close, wait_for, done_waiting, lock, unlock. Rules for agents: docs/agent-rules.md.
+// Tools: ask, close, who, wait_for, done_waiting, lock, unlock. Rules for agents: docs/agent-rules.md.
 import * as path from 'node:path';
 import * as readline from 'node:readline';
 import {
-  clearWait, closeTickets, createTicket, fleetDir, lock, setWait, unlock, type TicketKind,
+  clearWait, closeTickets, createTicket, fleetDir, lock, readRoster, setWait, unlock, type TicketKind,
 } from './store';
 
 const arg = (name: string) => { const i = process.argv.indexOf(`--${name}`); return i >= 0 ? process.argv[i + 1] : undefined; };
@@ -33,8 +33,13 @@ export const TOOLS = [
     inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'Ticket id from ask (optional)' } } },
   },
   {
+    name: 'who',
+    description: 'List the other Claude Code sessions in the fleet (id prefix, title, folder, state), e.g. to name the one you wait for in wait_for.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
     name: 'wait_for',
-    description: 'Say that you are waiting on another agent (by its name or session id) for something, so the Queue shows who waits on whom. Call done_waiting when it has arrived.',
+    description: 'Say that you are waiting on another agent (by its id prefix from `who`, or its name) for something, so the Queue shows who waits on whom. Call done_waiting when it has arrived.',
     inputSchema: {
       type: 'object',
       properties: { agent: { type: 'string', description: 'The other agent: its name or session id' }, why: { type: 'string', description: 'What you are waiting for, e.g. "the road plan"' } },
@@ -74,6 +79,14 @@ export function callTool(name: string, a: Record<string, unknown>, session = SES
     case 'close': {
       const ids = closeTickets(dir, session, 'agent', s('id') || undefined);
       return text(ids.length ? `Closed ${ids.join(', ')}.` : 'You have no open questions.');
+    }
+    case 'who': {
+      const r = readRoster(dir);
+      if (!r) return text('No roster: the Agent IDE app is not running, so the fleet is unknown.');
+      const age = Math.round((Date.now() - r.written) / 60_000);
+      const lines = r.sessions.map((x) => `${x.id.slice(0, 8)}${x.id === session ? ' (you)' : ''}  ${x.title}  [${x.state}]  ${x.folder ?? ''}`);
+      const head = `${r.sessions.length} sessions (as of ${age < 1 ? 'now' : `${age} min ago`}). Use the 8-character id with wait_for.`;
+      return text([head, ...lines].join('\n'));
     }
     case 'wait_for': {
       if (!s('agent') || !s('why')) return text('wait_for needs agent and why.', true);

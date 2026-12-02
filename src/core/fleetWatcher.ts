@@ -320,7 +320,7 @@ export class FleetWatcher extends EventEmitter {
       return { id: v.sessionId, name: v.title ?? v.project, aliases: [st?.agentName, st?.customTitle, st?.aiTitle].filter((x): x is string => !!x), status: v.status };
     });
     const q = buildQueue(qs, this.waits, this.locks);
-    for (const v of sessions) if (q.blocked.has(v.sessionId)) v.status = 'blocked';
+    for (const v of sessions) if (q.blocked.has(v.sessionId) && v.status !== 'ended') v.status = 'blocked';
     return { at: now, sessions, tickets, limits: accountLimits(this.statusSnaps.values(), now), chains: q.chains, resources: q.resources };
   }
 

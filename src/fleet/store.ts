@@ -194,6 +194,33 @@ export function unlock(dir: string, resource: string, sessionId: string, force =
   });
 }
 
+/**
+ * A session has ended: give up every resource it holds (each goes to the next in line), take it out of every line, and drop
+ * its wait. Returns what changed, for the log.
+ */
+export function releaseSession(dir: string, sessionId: string): { resource: string; held: boolean; next: string | null }[] {
+  const out: { resource: string; held: boolean; next: string | null }[] = [];
+  for (const l of listLocks(dir)) {
+    const held = l.holder === sessionId;
+    if (!held && !l.queue.some((q) => q.session_id === sessionId)) continue;
+    const r = unlock(dir, l.resource, sessionId);
+    if (r.released) out.push({ resource: l.resource, held, next: r.next });
+  }
+  clearWait(dir, sessionId);
+  return out;
+}
+
+// ---------- the roster (written by the app, read by the `who` tool) ----------
+
+export interface RosterEntry { id: string; title: string; folder: string | null; state: string; hosted: boolean; last_activity: number }
+export interface Roster { written: number; sessions: RosterEntry[] }
+
+export function writeRoster(dir: string, sessions: RosterEntry[]): void {
+  fs.mkdirSync(dir, { recursive: true });
+  writeJson(path.join(dir, 'sessions.json'), { written: Date.now(), sessions } satisfies Roster);
+}
+export function readRoster(dir: string): Roster | null { return readJson<Roster>(path.join(dir, 'sessions.json')); }
+
 // ---------- waits ----------
 
 export function setWait(dir: string, sessionId: string, on: WaitOn): void {

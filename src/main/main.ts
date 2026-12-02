@@ -1,11 +1,11 @@
 // Electron main process: window, hosted Claude Code sessions in pseudo-terminals, the fleet watcher,
 // desktop notifications, CPU log, and (with --dev-control) a localhost control port for automated checks.
-import { app, BrowserWindow, ipcMain, Notification, dialog } from 'electron';
+import { app, BrowserWindow, ipcMain, Notification, dialog, shell } from 'electron';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { FleetWatcher, defaultWatcherOptions, type Snapshot } from '../core/fleetWatcher';
 import { PtyHost, type HostedTab } from './ptyHost';
-import { closeDerived, closeTickets, fleetDir, pruneTickets, readLock, unlock } from '../fleet/store';
+import { closeDerived, closeTickets, fleetDir, pruneTickets, readLock, releaseSession, unlock, writeRoster, type RosterEntry } from '../fleet/store';
 import { CpuLog } from './cpuLog';
 import { startDevControl } from './devControl';
 
@@ -73,6 +73,51 @@ function previousTabs(): { sessionId: string; cwd: string }[] {
   try { return JSON.parse(fs.readFileSync(openTabsFile(), 'utf8')); } catch { return []; }
 }
 
+/** Tell the window's Sent list (and the console) what the app did on its own. */
+function logToUi(line: string): void {
+  console.log(`[fleet] ${line}`);
+  win?.webContents.send('ui:log', line);
+}
+
+/** A session ended: its resources go to the next in line, and it leaves every line. */
+function releaseEnded(sessionId: string, name: string): void {
+  for (const r of releaseSession(fleetDir(), sessionId)) {
+    if (r.held) logToUi(`${name} ended holding ${r.resource}: released${r.next ? ' to the next in line' : ''}.`);
+    else logToUi(`${name} ended while in line for ${r.resource}: taken out of the line.`);
+  }
+}
+
+let rosterKey = '';
+/** The fleet's sessions for the `who` tool, written when they change. */
+function updateRoster(snap: Snapshot, hosted: Set<string>): void {
+  const sessions: RosterEntry[] = snap.sessions.filter((s) => s.status !== 'ended').map((s) => ({
+    id: s.sessionId, title: s.title ?? s.project, folder: s.cwd, state: s.status, hosted: hosted.has(s.sessionId), last_activity: s.lastActivity,
+  }));
+  const key = JSON.stringify(sessions.map((s) => [s.id, s.title, s.state, s.hosted]));
+  if (key === rosterKey) return;
+  rosterKey = key;
+  try { writeRoster(fleetDir(), sessions); } catch (e) { console.warn(`roster: ${e}`); }
+}
+
+/**
+ * Windows shows toasts from an unpackaged app only if a Start-menu shortcut carries its AppUserModelID. Create (or fix) the
+ * "Agent IDE" shortcut: it starts this app, and lets its notifications show.
+ */
+const APP_ID = 'agent-ide';
+function ensureStartMenuShortcut(): void {
+  if (process.platform !== 'win32') return;
+  const link = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Agent IDE.lnk');
+  const want = { target: process.execPath, args: `"${ROOT}"`, cwd: ROOT, appUserModelId: APP_ID, description: 'Agent IDE: many Claude Code sessions at once' };
+  try {
+    const have = fs.existsSync(link) ? shell.readShortcutLink(link) : null;
+    if (have && have.target === want.target && have.args === want.args && have.appUserModelId === APP_ID) return;
+    const ok = shell.writeShortcutLink(link, have ? 'replace' : 'create', want);
+    console.log(`[notify] Start-menu shortcut ${ok ? 'written' : 'could not be written'}: ${link}`);
+  } catch (e) {
+    console.warn(`[notify] shortcut: ${e}`);
+  }
+}
+
 function createWindow(): void {
   win = new BrowserWindow({
     width: 1600, height: 960, backgroundColor: '#141517', title: 'Agent IDE', show: !flag('hidden'),
@@ -83,14 +128,18 @@ function createWindow(): void {
   win.setMenuBarVisibility(false);
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'), { query: { renderer: termRenderer } });
   win.on('closed', () => { win = null; });
+  win.on('focus', () => win?.flashFrame(false));
 }
 
 function notifyNewTickets(snap: Snapshot, initial: boolean): void {
+  let fresh = false;
   for (const t of snap.tickets) {
     const key = t.key;
     if (notified.has(key)) continue;
     notified.add(key);
-    if (initial || !Notification.isSupported()) continue; // do not announce what was already waiting at start-up
+    if (initial) continue; // do not announce what was already waiting at start-up
+    fresh = true;
+    if (!Notification.isSupported()) continue;
     const s = snap.sessions.find((x) => x.sessionId === t.sessionId);
     const name = s?.title ?? s?.project ?? t.sessionId.slice(0, 8);
     const n = new Notification({
@@ -103,16 +152,22 @@ function notifyNewTickets(snap: Snapshot, initial: boolean): void {
       win.show(); win.focus();
       win.webContents.send('ui:openTicket', t.sessionId);
     });
+    n.on('failed', (_e, err) => console.warn(`[notify] failed: ${err}`));
+    n.on('show', () => console.log('[notify] shown'));
     n.show();
     console.log(`[notify] ${name}: ${t.title.slice(0, 80)}`);
   }
+  // Toasts can be off in Windows (his are: Settings > System > Notifications). Flash the taskbar button as well, until he
+  // looks at the window.
+  if (fresh && win && !win.isFocused()) win.flashFrame(true);
 }
 
 // Test runs (--dev-control) keep their own profile, so they never share a cache or settings file with his running copy.
 if (flag('dev-control')) app.setPath('userData', path.join(SCRATCH, 'userdata-dev'));
 
 app.whenReady().then(() => {
-  app.setAppUserModelId('agent-ide'); // Windows needs this for notifications
+  app.setAppUserModelId(APP_ID); // Windows needs this, and a Start-menu shortcut with the same id, for notifications
+  ensureStartMenuShortcut();
   const ptys = new PtyHost({
     defaultCwd: SCRATCH,
     // Hosted sessions get the fleet hooks through --settings (per process; nothing global is touched).
@@ -120,6 +175,7 @@ app.whenReady().then(() => {
     send: (channel, ...args) => win?.webContents.send(channel, ...args),
     sessionArgs: flag('no-fleet') ? undefined : sessionArgs,
     onTabsChanged: rememberTabs,
+    onExit: (tab) => releaseEnded(tab.sessionId, lastSnapshot?.sessions.find((s) => s.sessionId === tab.sessionId)?.title ?? tab.sessionId.slice(0, 8)),
   });
   const lastTime = previousTabs(); // read before any tab of this run overwrites it
   createWindow();
@@ -127,6 +183,12 @@ app.whenReady().then(() => {
   const watcher = new FleetWatcher({ ...defaultWatcherOptions(), stalledAfterMs: Number(flagValue('stalled-min') ?? 10) * 60_000 });
   watcher.on('snapshot', (snap: Snapshot, initial: boolean) => {
     lastSnapshot = snap;
+    updateRoster(snap, new Set(ptys.list().filter((t) => t.alive).map((t) => t.sessionId)));
+    // Sessions seen to end (SessionEnd hook) that still hold or wait for a resource.
+    const involved = new Set(snap.resources.flatMap((r) => [r.holderId, ...r.queue.map((q) => q.id)]));
+    for (const s of snap.sessions) {
+      if (s.status === 'ended' && (involved.has(s.sessionId) || s.waitsOn)) releaseEnded(s.sessionId, s.title ?? s.project);
+    }
     notifyNewTickets(snap, initial);
     win?.webContents.send('fleet:snapshot', snap);
   });

@@ -17,6 +17,8 @@ export interface PtyHostOptions {
   sessionArgs?: (sessionId: string) => string[];
   /** Called whenever the set of live tabs changes (to remember them for the next start), except while quitting. */
   onTabsChanged?: (tabs: HostedTab[]) => void;
+  /** Called when a tab's claude exits (also when the app quits). */
+  onExit?: (tab: HostedTab) => void;
 }
 
 const FLUSH_MS = 8; // about one frame
@@ -79,6 +81,7 @@ export class PtyHost {
       this.flush(e);
       tab.alive = false;
       this.opts.send('pty:exit', id, exitCode);
+      this.opts.onExit?.(tab);
       this.changed();
     });
     this.changed();
