@@ -212,7 +212,8 @@ export function releaseSession(dir: string, sessionId: string): { resource: stri
 
 // ---------- the roster (written by the app, read by the `who` tool) ----------
 
-export interface RosterEntry { id: string; title: string; folder: string | null; state: string; hosted: boolean; last_activity: number }
+/** address: the name to use with SendMessage (Claude Code's registry), null when unknown. */
+export interface RosterEntry { id: string; address: string | null; title: string; folder: string | null; state: string; hosted: boolean; last_activity: number; tags?: string[] }
 export interface Roster { written: number; sessions: RosterEntry[] }
 
 export function writeRoster(dir: string, sessions: RosterEntry[]): void {

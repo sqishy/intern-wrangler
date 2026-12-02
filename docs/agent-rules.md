@@ -16,3 +16,6 @@ what you need. Keep to these rules.
    `who` (it lists the fleet's sessions), call `wait_for` with its 8-character id and what you need, and `done_waiting` when
    it arrives.
 4. Do not hold a resource while you wait for the user: unlock first, ask, and lock again afterwards.
+5. **Messaging another session: look its address up first.** Call `who` right before every SendMessage and use the session's
+   `to:` address from it. Addresses change when a session is renamed (the old name stops working), so never reuse a name from
+   earlier in your conversation or from a message.

@@ -8,9 +8,10 @@ import type { Snapshot, SessionView } from '../core/fleetWatcher';
 import type { Ticket } from '../core/transcript';
 import { formatContext, formatReset, type ContextUse, type Level } from '../core/usage';
 import { isRunning } from '../core/transcript';
+import { shortName } from '../core/shortName';
 import { inputBoxEmpty, keysForItem, parseMenu } from '../core/promptMenu';
 
-interface HostedTab { id: string; sessionId: string; cwd: string; pid: number; alive: boolean; exitCode: number | null; cols: number; rows: number }
+interface HostedTab { id: string; sessionId: string; cwd: string; pid: number; alive: boolean; exitCode: number | null; cols: number; rows: number; started?: number }
 interface IdeApi extends LinkApi {
   defaults(): Promise<{ cwd: string; renderer: string }>;
   pickFolder(): Promise<string | null>;
@@ -58,7 +59,7 @@ const SUMMARY_ORDER = ['you', 'working', 'subagents', 'other', 'blocked', 'stall
 const KIND_LABEL: Record<string, string> = { decision: 'Decision', permission: 'Permission', review: 'Review' };
 
 // ---------- state ----------
-interface Tab { id: string; sessionId: string; cwd: string; alive: boolean; term: Terminal; fit: FitAddon; pane: HTMLDivElement; renderer: 'webgl' | 'dom'; gl: WebglAddon | null; glFailed: boolean }
+interface Tab { id: string; sessionId: string; cwd: string; started: number; alive: boolean; term: Terminal; fit: FitAddon; pane: HTMLDivElement; renderer: 'webgl' | 'dom'; gl: WebglAddon | null; glFailed: boolean }
 const tabs = new Map<string, Tab>();
 let snap: Snapshot = { at: Date.now(), sessions: [], tickets: [], limits: [], chains: [], resources: [], names: [] };
 let selected: { kind: 'tab'; id: string } | { kind: 'external'; sessionId: string } | null = null;
@@ -138,7 +139,7 @@ function createTerminal(tab: HostedTab, size: { cols: number; rows: number }): T
   // The WebGL renderer is attached only while the tab is on screen (setGl): Chromium allows about 16 live WebGL contexts
   // per page, so one per tab would run out with many tabs. Hidden tabs keep their buffer and render with the DOM renderer.
   const renderer: 'webgl' | 'dom' = 'dom';
-  const t: Tab = { id: tab.id, sessionId: tab.sessionId, cwd: tab.cwd, alive: true, term, fit, pane, renderer, gl: null, glFailed: false };
+  const t: Tab = { id: tab.id, sessionId: tab.sessionId, cwd: tab.cwd, started: tab.started ?? Date.now(), alive: true, term, fit, pane, renderer, gl: null, glFailed: false };
 
   // Keys: Ctrl+C copies when text is selected (otherwise it goes through as an interrupt),
   // Ctrl+V pastes (the browser fires paste), Shift+Enter is a newline in Claude's input (Esc+Enter).
@@ -425,6 +426,29 @@ function bottomLinesNoDim(t: Tab): string[] {
  * for the next snapshot or tick; the name in the app is in use either way.
  */
 const renameSent = new Set<string>();
+
+/**
+ * New hosted sessions get a short name from Claude Code's title for them (once, when the title first appears), so none stays at its
+ * derived address like "agent-ide-25". The name goes through the usual rename, which also sets the session's messaging address
+ * (/rename does: checked 2026-12-02). Only sessions still on a derived address with no name from him; he can rename them as usual.
+ */
+const autoNamed = new Set<string>(JSON.parse(localStorage.getItem('autoNamed') ?? '[]') as string[]);
+// Only sessions started after this feature first ran: renaming an older session would take away the address others know it by.
+const autoNameSince = Number(localStorage.getItem('autoNameSince') ?? (localStorage.setItem('autoNameSince', String(Date.now())), Date.now()));
+function autoNameSessions(): void {
+  const taken = new Set(snap.sessions.map((s) => s.address).filter((a): a is string => !!a));
+  for (const t of tabs.values()) {
+    if (!t.alive || t.started < autoNameSince || autoNamed.has(t.sessionId) || snap.names.some((n) => n.sessionId === t.sessionId)) continue;
+    const v = snap.sessions.find((s) => s.sessionId === t.sessionId);
+    if (!v || v.addressSource !== 'derived' || !v.claudeTitle) continue;
+    const name = shortName(v.claudeTitle, taken);
+    taken.add(name);
+    autoNamed.add(t.sessionId);
+    localStorage.setItem('autoNamed', JSON.stringify([...autoNamed].slice(-500)));
+    void ide.rename(t.sessionId, name);
+    logSent(`Named "${v.claudeTitle}" ${name} (also its messaging address); right-click to rename.`);
+  }
+}
 function syncNames(): void {
   for (const n of snap.names) {
     if (!n.pending) continue;
@@ -1011,7 +1035,7 @@ async function main(): Promise<void> {
   $('view-work').onclick = () => { view = 'work'; render(); };
   $('view-queue').onclick = () => { view = 'queue'; render(); };
 
-  ide.onSnapshot((s) => { snap = s; render(); if (!recent.hidden) renderRecent(); syncNames(); });
+  ide.onSnapshot((s) => { snap = s; render(); if (!recent.hidden) renderRecent(); autoNameSessions(); syncNames(); });
   setInterval(syncNames, 3000); // an idle moment can come without a new snapshot (he clears his draft)
   ide.onLog((line) => logSent(line));
   ide.onOpenTicket((sid) => { openTicket = sid; showSession(sid); });

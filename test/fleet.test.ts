@@ -69,13 +69,13 @@ describe('who', () => {
   it('lists the roster the app writes, marking the caller', () => {
     expect(callTool('who', {}, 'A', dir).content[0].text).toMatch(/not running/);
     writeRoster(dir, [
-      { id: 'aaaaaaaa-1111', title: 'Roads', folder: 'C:/x', state: 'working', hosted: true, last_activity: 1 },
-      { id: 'bbbbbbbb-2222', title: 'Rails', folder: 'C:/y', state: 'you', hosted: true, last_activity: 1 },
+      { id: 'aaaaaaaa-1111', address: 'roads-agent', title: 'Roads', folder: 'C:/x', state: 'working', hosted: true, last_activity: 1 },
+      { id: 'bbbbbbbb-2222', address: null, title: 'Rails', folder: 'C:/y', state: 'you', hosted: true, last_activity: 1 },
     ]);
     const t = callTool('who', {}, 'bbbbbbbb-2222', dir).content[0].text;
     expect(t).toMatch(/^2 sessions/);
-    expect(t).toContain('aaaaaaaa  Roads  [working]  C:/x');
-    expect(t).toContain('bbbbbbbb (you)  Rails');
+    expect(t).toContain('aaaaaaaa  to: "roads-agent"  Roads  [working]  C:/x');
+    expect(t).toContain('bbbbbbbb (you)  to: (unknown)  Rails');
   });
 });
 
@@ -186,5 +186,22 @@ describe('queue', () => {
     expect(resolveAgent(ss, 'ROADS')?.id).toBe('3e944127-f260');
     expect(resolveAgent(ss, 'tea or coffee')?.id).toBe('3e944127-f260');
     expect(resolveAgent(ss, 'nobody')).toBeNull();
+  });
+});
+
+describe('Claude Code session registry', () => {
+  it('reads names from <pid>.json, never the key files, newest per session', async () => {
+    const { readClaudeSessions } = await import('../src/core/claudeSessions');
+    const { shortName } = await import('../src/core/shortName');
+    const reg = path.join(dir, 'sessions');
+    fs.mkdirSync(reg, { recursive: true });
+    fs.writeFileSync(path.join(reg, '100.json'), JSON.stringify({ pid: 100, sessionId: 'S1', name: 'envtest-6e', nameSource: 'derived', status: 'idle', updatedAt: 1 }));
+    fs.writeFileSync(path.join(reg, '200.json'), JSON.stringify({ pid: 200, sessionId: 'S1', name: 'alpha-test', nameSource: 'user', status: 'busy', updatedAt: 2 }));
+    fs.writeFileSync(path.join(reg, '200.abc.key'), 'secret');
+    const m = readClaudeSessions(reg);
+    expect(m.get('S1')).toMatchObject({ name: 'alpha-test', nameSource: 'user', pid: 200 });
+    expect(shortName('Fix terminal colours in Agent IDE', new Set())).toBe('fix-terminal-colours');
+    expect(shortName('Fix terminal colours', new Set(['fix-terminal-colours']))).toBe('fix-terminal-colours-2');
+    expect(shortName('Ünïcode — only?', new Set())).toBe('unicode-only');
   });
 });

@@ -94,9 +94,9 @@ let rosterKey = '';
 /** The fleet's sessions for the `who` tool, written when they change. */
 function updateRoster(snap: Snapshot, hosted: Set<string>): void {
   const sessions: RosterEntry[] = snap.sessions.filter((s) => isRunning(s, hosted.has(s.sessionId) ? true : null)).map((s) => ({
-    id: s.sessionId, title: s.title ?? s.project, folder: s.cwd, state: s.status, hosted: hosted.has(s.sessionId), last_activity: s.lastActivity,
+    id: s.sessionId, address: s.address, title: s.title ?? s.project, folder: s.cwd, state: s.status, hosted: hosted.has(s.sessionId), last_activity: s.lastActivity,
   }));
-  const key = JSON.stringify(sessions.map((s) => [s.id, s.title, s.state, s.hosted]));
+  const key = JSON.stringify(sessions.map((s) => [s.id, s.address, s.title, s.state, s.hosted, s.tags]));
   if (key === rosterKey) return;
   rosterKey = key;
   try { writeRoster(fleetDir(), sessions); } catch (e) { console.warn(`roster: ${e}`); }

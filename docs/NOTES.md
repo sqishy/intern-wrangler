@@ -369,3 +369,23 @@ and the most recently active of them are kept). Checked on his machine (read-onl
 - Live: the lead session (8d6ade37) showed "Subagents working (1)" while this builder worked, and its earlier builder (idle since
   13:05, last line `end_turn`) was not counted. Subagent transcript changes trigger a fresh snapshot at most every 2 s.
 - The host-update gate is unchanged (it still treats any running background task or a subagent transcript written in the last 90 s as busy).
+
+## Messaging addresses (M1/M2, checked live 2026-12-02 with test sessions)
+
+- **`/rename` sets the messaging address at once.** Two hidden test sessions: after `/rename alpha-test` in A, B's ListAgents listed
+  `alpha-test [15a101]` (same ref, new name) instead of `envtest-6e`; SendMessage to `alpha-test` delivered, to `envtest-6e` failed
+  ("no session ... is reachable"). `claude --name gamma-test` sets it at start. So the app's Rename (which types `/rename` into hosted
+  sessions) also renames the address.
+- **Claude Code's registry:** `~/.claude/sessions/<pid>.json` = `{pid, sessionId, cwd, status: busy|idle, name, nameSource:
+  derived|user, nameSince, messagingSocketPath, ...}`. Derived names are folder + 2 hex digits. Exact mapping of session id to
+  address; the watcher reads it (`src/core/claudeSessions.ts`, mtime-cached) into `SessionView.address` / `addressSource`. The
+  `<pid>.<hash>.key` files beside them are secrets: never read (the reader only takes `^\d+\.json$`). A dead process's file can stay;
+  only sessions the app lists are looked up, newest `updatedAt` per session wins.
+- **`who`** prints `id8  to: "<address>"  title  [state]  folder`; agent rule 5: look the address up with `who` right before every
+  SendMessage, never reuse an old name.
+- **Auto-names:** a hosted session started after the feature first ran (`autoNameSince` in localStorage), still on a derived address,
+  with no name from him, is named once from Claude Code's AI title (`shortName`: up to 3 words, lowercase, hyphens, unique) through
+  the normal rename path. Live: "Capital of Peru" became `capital-peru` (registry name and roster address). Older sessions keep their
+  address (renaming them would break whoever knows it).
+- Gotcha for tests: Git Bash converts an argument starting with `/` into a Windows path when passing it to a native program
+  (`/rename x` became `C:/Program Files/Git/rename x`). `export MSYS_NO_PATHCONV=1` first.

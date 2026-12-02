@@ -34,7 +34,7 @@ export const TOOLS = [
   },
   {
     name: 'who',
-    description: 'List the other Claude Code sessions in the fleet (id prefix, title, folder, state), e.g. to name the one you wait for in wait_for.',
+    description: 'List the Claude Code sessions in the fleet: id prefix, messaging address (the name for SendMessage), title, state, folder. Look the address up here right before every SendMessage; never reuse a name from earlier.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
@@ -84,8 +84,8 @@ export function callTool(name: string, a: Record<string, unknown>, session = SES
       const r = readRoster(dir);
       if (!r) return text('No roster: the Agent IDE app is not running, so the fleet is unknown.');
       const age = Math.round((Date.now() - r.written) / 60_000);
-      const lines = r.sessions.map((x) => `${x.id.slice(0, 8)}${x.id === session ? ' (you)' : ''}  ${x.title}  [${x.state}]  ${x.folder ?? ''}`);
-      const head = `${r.sessions.length} sessions (as of ${age < 1 ? 'now' : `${age} min ago`}). Use the 8-character id with wait_for.`;
+      const lines = r.sessions.map((x) => `${x.id.slice(0, 8)}${x.id === session ? ' (you)' : ''}  to: ${x.address ? JSON.stringify(x.address) : '(unknown)'}  ${x.title}  [${x.state}]  ${x.folder ?? ''}`);
+      const head = `${r.sessions.length} sessions (as of ${age < 1 ? 'now' : `${age} min ago`}). SendMessage takes the "to:" address (it changes when a session is renamed, so look it up right before sending); wait_for takes the 8-character id.`;
       return text([head, ...lines].join('\n'));
     }
     case 'wait_for': {
