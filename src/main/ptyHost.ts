@@ -13,6 +13,10 @@ export interface PtyHostOptions {
   defaultCwd: string;
   hookSettings: string | null; // a settings file passed with --settings, or null
   send: (channel: string, ...args: unknown[]) => void;
+  /** More claude arguments for one session (its fleet MCP config, the agent rules). */
+  sessionArgs?: (sessionId: string) => string[];
+  /** Called whenever the set of live tabs changes (to remember them for the next start), except while quitting. */
+  onTabsChanged?: (tabs: HostedTab[]) => void;
 }
 
 const FLUSH_MS = 8; // about one frame
@@ -48,6 +52,7 @@ export class PtyHost {
   private tabs = new Map<string, Entry>();
   private claude = findOnPath('claude');
   private n = 0;
+  private quitting = false;
 
   constructor(private opts: PtyHostOptions) {}
 
@@ -57,6 +62,7 @@ export class PtyHost {
     const sessionId = o.resume ?? randomUUID();
     const args = o.resume ? ['--resume', o.resume] : ['--session-id', sessionId];
     if (this.opts.hookSettings) args.push('--settings', this.opts.hookSettings);
+    if (this.opts.sessionArgs) args.push(...this.opts.sessionArgs(sessionId));
     if (o.extraArgs?.length) args.push(...o.extraArgs);
     const env = childEnv(process.env);
     const proc = pty.spawn(this.claude, args, { name: 'xterm-256color', cols: o.cols ?? 120, rows: o.rows ?? 36, cwd, env, useConpty: true });
@@ -73,7 +79,9 @@ export class PtyHost {
       this.flush(e);
       tab.alive = false;
       this.opts.send('pty:exit', id, exitCode);
+      this.changed();
     });
+    this.changed();
     return tab;
   }
 
@@ -94,8 +102,11 @@ export class PtyHost {
     if (!e) return;
     if (e.tab.alive) { try { e.proc.kill(); } catch { /* gone */ } }
     this.tabs.delete(id);
+    this.changed();
   }
-  killAll(): void { for (const id of [...this.tabs.keys()]) this.kill(id); }
+  /** On quit: end every session but keep the remembered list, so the next start can offer to resume them. */
+  killAll(): void { this.quitting = true; for (const id of [...this.tabs.keys()]) this.kill(id); }
+  private changed(): void { if (!this.quitting) this.opts.onTabsChanged?.(this.list().filter((t) => t.alive)); }
   list(): HostedTab[] { return [...this.tabs.values()].map((e) => e.tab); }
   recent(id: string): string { return this.tabs.get(id)?.recent ?? ''; }
 

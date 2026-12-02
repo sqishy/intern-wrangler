@@ -22,6 +22,9 @@ interface IdeApi {
   onData(cb: (id: string, data: string) => void): () => void;
   onExit(cb: (id: string, code: number) => void): () => void;
   log(msg: string): void;
+  previousTabs(): Promise<{ sessionId: string; cwd: string }[]>;
+  closeTicket(t: { sessionId: string; key: string; title: string; ticketId?: string }): Promise<boolean>;
+  freeResource(resource: string): Promise<{ released: boolean; next: string | null }>;
 }
 declare global { interface Window { ide: IdeApi; __dev: unknown } }
 const ide = window.ide;
@@ -32,15 +35,18 @@ const STATES: Record<string, { label: string; color: string }> = {
   stalled: { label: 'Stalled', color: '#ef6b5f' },
   finished: { label: 'Finished', color: '#a3a8b0' },
   ended: { label: 'Ended', color: '#5f646c' },
-  starting: { label: 'Starting', color: '#6aa8f0' },
+  starting: { label: 'Starting', color: '#8ab4f8' },
+  other: { label: 'Waiting on something else', color: '#6aa8f0' },
+  blocked: { label: 'Blocked', color: '#e06c9f' },
   exited: { label: 'Exited', color: '#5f646c' },
 };
-const SUMMARY_ORDER = ['you', 'working', 'stalled', 'finished'];
+const SUMMARY_ORDER = ['you', 'working', 'other', 'blocked', 'stalled', 'finished'];
+const KIND_LABEL: Record<string, string> = { decision: 'Decision', permission: 'Permission', review: 'Review' };
 
 // ---------- state ----------
 interface Tab { id: string; sessionId: string; cwd: string; alive: boolean; term: Terminal; fit: FitAddon; pane: HTMLDivElement; renderer: 'webgl' | 'dom' }
 const tabs = new Map<string, Tab>();
-let snap: Snapshot = { at: Date.now(), sessions: [], tickets: [], limits: [] };
+let snap: Snapshot = { at: Date.now(), sessions: [], tickets: [], limits: [], chains: [], resources: [] };
 let selected: { kind: 'tab'; id: string } | { kind: 'external'; sessionId: string } | null = null;
 let openTicket: string | null = null; // sessionId of the ticket shown in the question pane
 let defaults = { cwd: '', renderer: 'webgl' };
@@ -176,6 +182,7 @@ function rows(): Row[] {
     let detail = '';
     if (status === 'working' || status === 'stalled') detail = s.currentTool ? `Running ${s.currentTool}` : 'Thinking';
     else if (status === 'you') detail = snap.tickets.find((t) => t.sessionId === s.sessionId)?.title ?? '';
+    else if ((status === 'other' || status === 'blocked') && s.waitsOn) detail = waitText(s.waitsOn);
     else if (s.interrupted) detail = 'Interrupted by you';
     else detail = (s.lastAssistantText ?? s.lastPrompt ?? '').split('\n').find((l) => l.trim()) ?? '';
     out.push({ key: s.sessionId, name: displayName(s), status, since: status === 'you' || status === 'finished' ? s.phaseSince || s.lastActivity : s.lastActivity, detail, hosted, view: s });
@@ -269,26 +276,16 @@ function render(): void {
   } else ro.hidden = true;
 
   renderWaiting(now);
+  renderQueue(now);
 }
 
 // ---------- waiting list and question pane ----------
-// Tickets the user closed himself (Close: "for when the agent did not close it"), by ticket key, with the time.
-const CLOSED_KEY = 'closedTickets';
-const closed: Record<string, number> = (() => {
-  try {
-    const o = JSON.parse(localStorage.getItem(CLOSED_KEY) ?? '{}') as Record<string, number>;
-    const cutoff = Date.now() - 48 * 3600_000;
-    for (const k of Object.keys(o)) if (o[k] < cutoff) delete o[k];
-    return o;
-  } catch { return {}; }
-})();
-function saveClosed(): void { localStorage.setItem(CLOSED_KEY, JSON.stringify(closed)); }
 const drafts = new Map<string, string>(); // by ticket key
 const sentLog: string[] = [];
 const resumeAsked = new Set<string>(); // external sessions whose "Open it here" was clicked once (asks to confirm)
 let paneSig = ''; // what the question pane currently shows; rebuilt only when this changes (keeps the text box's focus)
 
-function visibleTickets(): Ticket[] { return snap.tickets.filter((t) => !closed[t.key]); }
+function visibleTickets(): Ticket[] { return snap.tickets; }
 function nameOf(sid: string): string { const s = snap.sessions.find((x) => x.sessionId === sid); return s ? displayName(s) : sid.slice(0, 8); }
 function logSent(line: string): void {
   sentLog.unshift(line);
@@ -319,7 +316,7 @@ function renderWaiting(now: number): void {
       dot(STATES.you.color),
       h('span', { class: 'row-body' },
         h('span', { class: 'row-top' }, h('span', { class: 'row-name' }, nameOf(t.sessionId)), h('span', { class: 'row-since' }, ago(t.since, now))),
-        h('span', { class: 'row-label amber' }, t.kind === 'permission' ? 'Permission' : 'Decision'),
+        h('span', { class: 'row-label amber' }, KIND_LABEL[t.kind] ?? t.kind),
         h('span', { class: 'row-title' }, t.title),
         talking ? h('span', { class: 'small', style: 'color:#8ab4f8' }, 'draft') : null));
     b.onclick = () => { openTicket = t.sessionId; render(); };
@@ -350,14 +347,17 @@ function renderQuestion(t: Ticket | null, now: number): void {
   const show = h('button', { type: 'button', class: 'link' }, 'show the whole session');
   show.onclick = () => hosted ? select({ kind: 'tab', id: hosted.id }) : select({ kind: 'external', sessionId: t.sessionId });
   const closeBtn = h('button', { type: 'button', class: 'q-close', 'aria-label': 'Close this question yourself', title: 'For when the agent did not close it' }, 'Close');
-  closeBtn.onclick = () => {
-    closed[t.key] = Date.now(); saveClosed();
+  closeBtn.onclick = async () => {
+    await ide.closeTicket({ sessionId: t.sessionId, key: t.key, title: t.title, ticketId: t.ticketId });
     logSent(`You closed the question from ${name}.`);
-    openTicket = null; paneSig = ''; render();
+    openTicket = null; paneSig = '';
   };
 
   // The run-up: the agent's last steps; the question itself last, highlighted.
-  const steps = t.steps.length ? t.steps : [{ k: 'agent' as const, t: t.context }];
+  // A question made with `ask` carries its own text: the steps before it, then the question (its ask call is not repeated).
+  const steps = t.source === 'agent'
+    ? [...t.steps.filter((st) => !(st.k === 'tool' && st.t.startsWith('mcp__fleet__'))), { k: 'agent' as const, t: t.context }]
+    : t.steps.length ? t.steps : [{ k: 'agent' as const, t: t.context }];
   const thread = h('div', { class: 'q-thread' }, ...steps.map((st, i) => {
     const last = i === steps.length - 1 && st.k === 'agent';
     return h('div', { class: last ? 'q-ask' : `q-step ${st.k}` }, st.k === 'tool' ? '● ' + st.t : st.k === 'you' ? '> ' + st.t : st.t);
@@ -440,7 +440,7 @@ function renderQuestion(t: Ticket | null, now: number): void {
 
   q.replaceChildren(
     h('div', { class: 'q-head' }, dot(STATES.you.color), h('span', { class: 'name' }, name),
-      h('span', { class: 'kind' }, t.kind === 'permission' ? 'Permission' : 'Decision'),
+      h('span', { class: 'kind' }, KIND_LABEL[t.kind] ?? t.kind),
       h('span', { class: 'muted q-waited', style: 'font-size:12px' }, `waiting ${ago(t.since, now)}`), show),
     h('h2', { class: 'q-title' }, t.title),
     h('p', { class: 'q-sub' }, !live ? 'Started outside the app: read-only.' : t.kind === 'permission' ? 'Hosted in a tab here: a choice presses its number in the terminal.' : 'Hosted in a tab here: Send types into its terminal.'),
@@ -524,6 +524,146 @@ function setupSplitter(): void {
   };
 }
 
+// ---------- Queue tab ----------
+let view: 'work' | 'queue' = 'work';
+
+function waitText(w: NonNullable<SessionView['waitsOn']>): string {
+  if (w.type === 'resource') {
+    const r = snap.resources.find((x) => x.key === w.id);
+    const holder = r?.holder ? displayName(snap.sessions.find((s) => s.sessionId === r.holderId) ?? ({ title: r.holder.name } as SessionView)) : r?.holderId?.slice(0, 8);
+    return `Waiting on: ${w.id}${holder ? ` (held by ${holder})` : ''}`;
+  }
+  if (w.type === 'agent') return `Waiting on: ${w.why} (${w.id})`;
+  return `Waiting on: ${w.what} (background)`;
+}
+
+const VERDICT: Record<string, { color: string; text: (root: string) => string }> = {
+  you: { color: '#f5a04a', text: (r) => `Blocked: ${r} is waiting on you` },
+  stalled: { color: '#e06c9f', text: (r) => `Blocked: ${r} has stalled` },
+  gone: { color: '#e06c9f', text: (r) => `Blocked: ${r} has stopped` },
+  deadlock: { color: '#e06c9f', text: () => 'Blocked: they are waiting on each other' },
+  moving: { color: '#4ec98a', text: () => 'Moving' },
+};
+
+function goToSession(sid: string): void {
+  view = 'work';
+  const t = tabBySession(sid);
+  if (snap.tickets.some((k) => k.sessionId === sid)) openTicket = sid;
+  paneSig = '';
+  select(t ? { kind: 'tab', id: t.id } : { kind: 'external', sessionId: sid });
+}
+
+function chip(name: string, color: string, label: string): HTMLElement {
+  const l = h('span', { class: 'l' }, label); l.style.color = color;
+  return h('span', { class: 'chip' }, dot(color), h('span', { class: 'n' }, name), l);
+}
+
+function renderQueue(now: number): void {
+  const blockedN = snap.chains.filter((c) => c.verdict !== 'moving').length;
+  const badge = $('queue-badge');
+  badge.hidden = blockedN === 0;
+  badge.textContent = `${blockedN} blocked`;
+  $('view-work').classList.toggle('on', view === 'work');
+  $('view-queue').classList.toggle('on', view === 'queue');
+  $('view-work').setAttribute('aria-selected', String(view === 'work'));
+  $('view-queue').setAttribute('aria-selected', String(view === 'queue'));
+  $('work-view').hidden = view !== 'work';
+  const q = $('queue-view');
+  q.hidden = view !== 'queue';
+  if (view !== 'queue') return;
+
+  const held = snap.resources.filter((r) => r.holderId).length;
+  const sum = h('div', { class: 'q-sum' },
+    ...[[String(blockedN), 'blocked', '#e06c9f'], [String(snap.chains.length - blockedN), 'waiting and moving', '#4ec98a'],
+      [`${held} of ${snap.resources.length}`, 'resources in use', '#6aa8f0']].map(([n, l, c]) => {
+      const s = h('strong', {}, n); s.style.color = c;
+      return h('div', {}, s, h('span', {}, l));
+    }));
+
+  const nameFor = (id: string | null, fallback: string) => {
+    const s = id ? snap.sessions.find((x) => x.sessionId === id) : undefined;
+    return s ? displayName(s) : fallback;
+  };
+  const chains = snap.chains.map((c) => {
+    const v = VERDICT[c.verdict];
+    const rootName = nameFor(c.root, 'it');
+    const box = h('div', { class: 'chain' });
+    box.style.boxShadow = `inset 4px 0 0 ${v.color}`;
+    for (const st of c.steps) {
+      if (st.edge) box.append(h('span', { class: 'edge' }, `→ ${st.edge} →`));
+      if (st.kind === 'session') {
+        const s = snap.sessions.find((x) => x.sessionId === st.id);
+        const meta = STATES[s?.status ?? st.status] ?? STATES.finished;
+        box.append(chip(s ? displayName(s) : st.name, meta.color, meta.label));
+      } else if (st.kind === 'job') box.append(chip(st.what, '#6aa8f0', 'background job'));
+      else box.append(chip(st.name, '#9ba1aa', 'not found'));
+    }
+    const end = h('span', { class: 'end' }, h('span', { class: 'muted', style: 'font-size:12px' }, `waiting ${ago(c.since, now)}`));
+    const verdict = h('strong', { style: 'font-size:13px' }, v.text(rootName)); verdict.style.color = v.color;
+    end.append(verdict);
+    if (c.verdict !== 'moving' && c.root) {
+      const b = h('button', { type: 'button' }, c.verdict === 'you' ? 'Answer it' : `Open ${rootName}`);
+      b.style.background = v.color;
+      b.onclick = () => goToSession(c.root!);
+      end.append(b);
+    }
+    box.append(end);
+    return box;
+  });
+
+  const cards = snap.resources.map((r) => {
+    const card = h('article', { class: 'res' + (r.stuck ? ' stuck' : '') }, h('div', {}, h('h3', {}, r.key)));
+    if (r.holderId) {
+      const hs = snap.sessions.find((x) => x.sessionId === r.holderId);
+      const meta = STATES[hs?.status ?? 'finished'] ?? STATES.finished;
+      const lab = h('span', { style: 'font-size:12px' }, meta.label); lab.style.color = meta.color;
+      card.append(h('div', { class: 'held' }, h('span', { class: 'cap' }, 'Held by'),
+        h('span', { style: 'display:flex;align-items:center;gap:8px' }, dot(meta.color), h('span', { class: 'mono' }, nameFor(r.holderId, r.holderId.slice(0, 8))), lab,
+          h('span', { class: 'muted', style: 'margin-left:auto;font-size:12px' }, ago(r.since, now))),
+        h('span', { style: 'font-size:13px;color:#c9ccd1' }, r.doing || '')));
+    } else card.append(h('div', { class: 'free-box' }, 'Free'));
+    if (r.stuck) {
+      card.append(h('p', { class: 'stuck-note' }, `Everyone in this line is stuck until ${nameFor(r.holderId, 'the holder')} moves.`));
+      const free = h('button', { type: 'button', class: 'free', title: 'Take it from the holder and give it to the next in line' }, 'Free it for the next in line');
+      free.style.background = '#e06c9f';
+      free.onclick = async () => { await ide.freeResource(r.key); logSent(`You freed ${r.key}.`); };
+      card.append(free);
+    }
+    const line = h('div', { style: 'display:flex;flex-direction:column;gap:6px' }, h('span', { class: 'cap' }, 'In line'));
+    if (!r.queue.length) line.append(h('span', { class: 'muted', style: 'font-size:13px' }, 'No one waiting'));
+    for (const w of r.queue) {
+      const s = snap.sessions.find((x) => x.sessionId === w.id);
+      line.append(h('div', { class: 'line' }, h('span', { class: 'pos' }, `${w.pos}.`), dot(STATES[s?.status ?? 'other']?.color ?? '#6aa8f0'),
+        h('span', { class: 'mono' }, nameFor(w.id, w.name)), h('span', { style: 'color:#aeb3bb' }, w.wants),
+        h('span', { class: 'muted', style: 'margin-left:auto;font-size:12px' }, ago(w.since, now))));
+    }
+    card.append(line);
+    return card;
+  });
+
+  q.replaceChildren(sum,
+    h('section', { 'aria-label': 'Waiting chains', style: 'display:flex;flex-direction:column;gap:10px' },
+      h('div', {}, h('h2', {}, 'Who is waiting on whom'), h('p', { class: 'lead' }, 'Each waiting agent, followed to the end of its line. Blocked lines come first.')),
+      ...(chains.length ? chains : [h('div', { class: 'empty-big' }, 'No session is waiting on another session or a resource.')])),
+    h('section', { 'aria-label': 'Resources', style: 'display:flex;flex-direction:column;gap:10px' },
+      h('div', {}, h('h2', {}, 'Resources'), h('p', { class: 'lead' }, 'Things only one agent can use at a time: who has it, and who is in line.')),
+      cards.length ? h('div', { class: 'res-grid' }, ...cards) : h('div', { class: 'empty-big' }, 'No resource has been locked yet.')));
+}
+
+// ---------- resume the tabs that were open last time ----------
+async function offerPreviousTabs(): Promise<void> {
+  const prev = (await ide.previousTabs()).filter((p) => !tabBySession(p.sessionId));
+  if (!prev.length) return;
+  const banner = $('banner');
+  const names = prev.map((p) => { const s = snap.sessions.find((x) => x.sessionId === p.sessionId); return s ? displayName(s) : shortPath(p.cwd); });
+  const yes = h('button', { type: 'button', class: 'primary' }, prev.length === 1 ? 'Resume it' : `Resume all ${prev.length}`);
+  const no = h('button', { type: 'button' }, 'No thanks');
+  yes.onclick = async () => { banner.hidden = true; for (const p of prev) await resumeTab(p.sessionId, p.cwd); };
+  no.onclick = () => { banner.hidden = true; };
+  banner.replaceChildren(h('span', {}, `${prev.length === 1 ? 'A tab was' : `${prev.length} tabs were`} open when the app last closed: ${names.join(', ')}.`), yes, no);
+  banner.hidden = false;
+}
+
 // ---------- wiring ----------
 async function main(): Promise<void> {
   defaults = await ide.defaults();
@@ -540,12 +680,15 @@ async function main(): Promise<void> {
   $('new-browse').onclick = async () => { const p = await ide.pickFolder(); if (p) input.value = p; };
   form.onsubmit = (e) => { e.preventDefault(); closeForm(); void newTab(input.value.trim()); };
   setupSplitter();
+  $('view-work').onclick = () => { view = 'work'; render(); };
+  $('view-queue').onclick = () => { view = 'queue'; render(); };
 
   ide.onSnapshot((s) => { snap = s; render(); if (!recent.hidden) renderRecent(); });
   ide.onOpenTicket((sid) => { openTicket = sid; const t = tabBySession(sid); select(t ? { kind: 'tab', id: t.id } : { kind: 'external', sessionId: sid }); });
   const first = await ide.fleet();
   if (first) snap = first;
   render();
+  void offerPreviousTabs();
   setInterval(render, 15_000); // "since" labels; the stalled clock is moved by the watcher's rescan
 }
 

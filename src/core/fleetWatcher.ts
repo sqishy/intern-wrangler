@@ -9,6 +9,8 @@ import {
   applyHookEvent, applyRawLine, deriveStatus, newSession, ticketFor,
   type HookEvent, type SessionState, type Status, type Ticket,
 } from './transcript';
+import { listLocks, listTickets, listWaits, type LockFile, type TicketFile, type WaitFile } from '../fleet/store';
+import { buildQueue, type Chain, type QSession, type ResourceView } from './queue';
 import { accountLimits, levelFor, parseStatusSnapshot, pickContext, type ContextUse, type Level, type LimitView, type StatusSnapshot } from './usage';
 
 export interface WatcherOptions {
@@ -16,6 +18,8 @@ export interface WatcherOptions {
   eventsFile: string;
   /** Status-line snapshots (hooks/statusline_tap.py): <session_id>.json */
   statusDir: string;
+  /** Shared fleet state: tickets/, locks/, waits/ */
+  fleetDir: string;
   /** Only sessions with activity this recent are tracked. */
   activeWithinMs: number;
   stalledAfterMs: number;
@@ -31,6 +35,7 @@ export function defaultWatcherOptions(): WatcherOptions {
     projectsDir: path.join(claude, 'projects'),
     eventsFile: path.join(claude, 'fleet', 'events.jsonl'),
     statusDir: path.join(claude, 'fleet', 'status'),
+    fleetDir: path.join(claude, 'fleet'),
     activeWithinMs: 24 * 3600_000,
     stalledAfterMs: 10 * 60_000,
     rescanMs: 15_000,
@@ -44,7 +49,9 @@ export interface SessionView {
   project: string; // folder name of the cwd, or the slug if no cwd is known yet
   cwd: string | null;
   title: string | null;
-  status: Status;
+  /** Status, plus 'other' (waiting on an agent / resource / job) and 'blocked' (its line ends at the user, a stall or a loop). */
+  status: Status | 'other' | 'blocked';
+  waitsOn: WaitFile['on'] | null;
   lastActivity: number;
   phaseSince: number;
   currentTool: string | null;
@@ -57,7 +64,7 @@ export interface SessionView {
   interrupted: boolean;
 }
 
-export interface Snapshot { at: number; sessions: SessionView[]; tickets: Ticket[]; limits: LimitView[] }
+export interface Snapshot { at: number; sessions: SessionView[]; tickets: Ticket[]; limits: LimitView[]; chains: Chain[]; resources: ResourceView[] }
 
 interface Tracked { state: SessionState; tailer: LineTailer; slug: string }
 
@@ -79,6 +86,11 @@ export class FleetWatcher extends EventEmitter {
   private statusSnaps = new Map<string, StatusSnapshot>(); // by session id
   private statusMtimes = new Map<string, number>(); // file name -> mtime read
   private statusDirty = true;
+  private stateWatcher: fs.FSWatcher | null = null;
+  private stateDirty = true;
+  private tickets: TicketFile[] = [];
+  private locks: LockFile[] = [];
+  private waits: WaitFile[] = [];
   private lastSnapshotKey = '';
 
   constructor(readonly opts: WatcherOptions = defaultWatcherOptions()) {
@@ -108,6 +120,7 @@ export class FleetWatcher extends EventEmitter {
     this.fsWatcher?.close();
     this.eventsWatcher?.close();
     this.statusWatcher?.close();
+    this.stateWatcher?.close();
     if (this.timer) clearTimeout(this.timer);
     if (this.rescanTimer) clearInterval(this.rescanTimer);
   }
@@ -122,6 +135,24 @@ export class FleetWatcher extends EventEmitter {
       // The fleet folder does not exist until a hook writes to it; rescan() retries.
       this.eventsWatcher = null;
     }
+  }
+
+  private watchState(): void {
+    try {
+      fs.mkdirSync(this.opts.fleetDir, { recursive: true });
+      this.stateWatcher = fs.watch(this.opts.fleetDir, { recursive: true }, (_ev, name) => {
+        const rel = name?.toString() ?? '';
+        if (/^(tickets|locks|waits)[\\/][^.].*\.json$/.test(rel)) { this.stateDirty = true; this.schedule(); }
+      });
+    } catch {
+      this.stateWatcher = null;
+    }
+  }
+
+  private readState(): void {
+    this.tickets = listTickets(this.opts.fleetDir);
+    this.locks = listLocks(this.opts.fleetDir);
+    this.waits = listWaits(this.opts.fleetDir);
   }
 
   private watchStatus(): void {
@@ -185,6 +216,8 @@ export class FleetWatcher extends EventEmitter {
     }
     if (!this.eventsWatcher) this.watchEvents();
     if (!this.statusWatcher) this.watchStatus();
+    if (!this.stateWatcher) this.watchState();
+    this.stateDirty = true;
     this.eventsDirty = true;
     this.statusDirty = true;
     this.flush(true);
@@ -222,6 +255,7 @@ export class FleetWatcher extends EventEmitter {
     }
     this.dirty.clear();
     if (this.statusDirty) { this.statusDirty = false; this.readStatus(now); }
+    if (this.stateDirty) { this.stateDirty = false; this.readState(); }
     if (this.eventsDirty) { this.eventsDirty = false; this.readEvents(now); }
     this.publish(now, force);
   }
@@ -247,24 +281,47 @@ export class FleetWatcher extends EventEmitter {
   snapshot(now = Date.now()): Snapshot {
     const sessions: SessionView[] = [];
     const tickets: Ticket[] = [];
+    const openAgent = new Map<string, TicketFile[]>();
+    for (const t of this.tickets) if (t.status === 'open' && !t.derived_key) openAgent.set(t.session_id, [...(openAgent.get(t.session_id) ?? []), t]);
+    const closedDerived = new Set(this.tickets.filter((t) => t.derived_key && t.status === 'closed').map((t) => t.derived_key!));
+    const waitOf = new Map(this.waits.map((w) => [w.session_id, w]));
     for (const [file, t] of this.sessions) {
       const s = t.state;
       if (s.lastActivity === 0) continue;
-      const status = deriveStatus(s, now, { stalledAfterMs: this.opts.stalledAfterMs });
+      let status: SessionView['status'] = deriveStatus(s, now, { stalledAfterMs: this.opts.stalledAfterMs });
+      const asked = openAgent.get(s.sessionId) ?? [];
+      const wait = waitOf.get(s.sessionId) ?? null;
+      // Between turns: an open question from `ask` waits on the user; a wait_for / lock line waits on something else.
+      if (s.phase === 'idle' && !s.ended && !s.permission) {
+        if (asked.length) status = 'you';
+        else if (wait) status = 'other';
+      }
       const context = pickContext(this.statusSnaps.get(s.sessionId), s.contextTokens, s.model, s.contextAt);
       sessions.push({
         sessionId: s.sessionId, file,
         project: s.cwd ? path.basename(s.cwd) : t.slug,
-        cwd: s.cwd, title: s.title, status, lastActivity: s.lastActivity, phaseSince: s.phaseSince,
+        cwd: s.cwd, title: s.title, status, waitsOn: wait?.on ?? null, lastActivity: s.lastActivity, phaseSince: s.phaseSince,
         currentTool: s.currentTool, lastAssistantText: s.lastAssistantText, lastPrompt: s.lastPrompt,
         model: s.model, contextTokens: s.contextTokens, context, contextLevel: levelFor(context?.pct), interrupted: s.interrupted,
       });
+      // Tickets: the agent's own (from ask) win; otherwise the one derived from the transcript, unless he closed it.
+      for (const a of asked) {
+        tickets.push({ sessionId: s.sessionId, kind: a.kind === 'review' ? 'review' : 'decision', since: a.created, key: a.id, title: a.title,
+          context: a.question, steps: s.steps.slice(), options: a.options, source: 'agent', ticketId: a.id });
+      }
       const tk = ticketFor(s);
-      if (tk) tickets.push(tk);
+      if (tk && (tk.kind === 'permission' || (!asked.length && !closedDerived.has(tk.key)))) tickets.push(tk);
     }
     sessions.sort((a, b) => b.lastActivity - a.lastActivity);
     tickets.sort((a, b) => a.since - b.since); // longest wait first
-    return { at: now, sessions, tickets, limits: accountLimits(this.statusSnaps.values(), now) };
+
+    const qs: QSession[] = sessions.map((v) => {
+      const st = this.bySessionId.get(v.sessionId)?.state;
+      return { id: v.sessionId, name: v.title ?? v.project, aliases: [st?.agentName, st?.customTitle, st?.aiTitle].filter((x): x is string => !!x), status: v.status };
+    });
+    const q = buildQueue(qs, this.waits, this.locks);
+    for (const v of sessions) if (q.blocked.has(v.sessionId)) v.status = 'blocked';
+    return { at: now, sessions, tickets, limits: accountLimits(this.statusSnaps.values(), now), chains: q.chains, resources: q.resources };
   }
 
   private publish(now: number, force: boolean): void {
@@ -272,7 +329,8 @@ export class FleetWatcher extends EventEmitter {
     // Skip identical snapshots (ignoring time) so the renderer only redraws on change; a forced publish
     // still goes out so "since" labels and the stalled clock move.
     const key = JSON.stringify(snap.sessions.map((s) => [s.sessionId, s.status, s.lastActivity, s.title, s.currentTool, s.context?.tokens, s.context?.pct])) +
-      JSON.stringify(snap.tickets.map((t) => [t.sessionId, t.kind, t.since])) + JSON.stringify(snap.limits);
+      JSON.stringify(snap.tickets.map((t) => [t.key, t.kind, t.since])) + JSON.stringify(snap.limits) +
+      JSON.stringify(snap.chains.map((c) => [c.from, c.verdict, c.steps.length])) + JSON.stringify(snap.resources.map((r) => [r.key, r.holderId, r.queue.length, r.stuck]));
     if (!force && key === this.lastSnapshotKey) return;
     const prev = this.lastSnapshotKey;
     this.lastSnapshotKey = key;

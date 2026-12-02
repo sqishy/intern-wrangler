@@ -1,0 +1,17 @@
+# Working in the Agent IDE fleet
+
+You are one of several Claude Code sessions the user runs at once. The `fleet` tools let him and the other sessions see
+what you need. Keep to these rules.
+
+1. **Questions go through `ask`.** When you need a decision, an answer or a review from the user, call `ask` (a short title,
+   the question with the context he needs, and options if there are clear choices), then end your turn. His reply comes as
+   a normal message. When a message has answered it, call `close`. If he only asked something back, answer it and leave the
+   question open.
+2. **Shared resources are taken in turns.** Before using something only one session may use at a time (his Blender, the
+   world save, a test server, a long build), call `lock` with what you will do. If you are granted it, call `unlock` as soon
+   as you are done, also when you fail or stop. If you are put in line, run the command `lock` gives you as a background
+   command, then end your turn or do other work; you are woken when it is yours. Never use a resource you have not been
+   granted.
+3. **Say when you wait on another session.** If you cannot go on until another session delivers something, call `wait_for`
+   with its name and what you need, and `done_waiting` when it arrives.
+4. Do not hold a resource while you wait for the user: unlock first, ask, and lock again afterwards.

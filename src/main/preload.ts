@@ -21,4 +21,7 @@ contextBridge.exposeInMainWorld('ide', {
   onData: on('pty:data'),
   onExit: on('pty:exit'),
   log: (msg: string) => ipcRenderer.send('log', msg),
+  previousTabs: () => ipcRenderer.invoke('tabs:previous'),
+  closeTicket: (t: { sessionId: string; key: string; title: string; ticketId?: string }) => ipcRenderer.invoke('ticket:close', t),
+  freeResource: (resource: string) => ipcRenderer.invoke('resource:free', resource),
 });

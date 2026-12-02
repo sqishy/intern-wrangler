@@ -4,7 +4,8 @@ import { app, BrowserWindow, ipcMain, Notification, dialog } from 'electron';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { FleetWatcher, defaultWatcherOptions, type Snapshot } from '../core/fleetWatcher';
-import { PtyHost } from './ptyHost';
+import { PtyHost, type HostedTab } from './ptyHost';
+import { closeDerived, closeTickets, fleetDir, pruneTickets, readLock, unlock } from '../fleet/store';
 import { CpuLog } from './cpuLog';
 import { startDevControl } from './devControl';
 
@@ -42,6 +43,8 @@ function writeHookSettings(): string {
   const entry = [{ hooks: [{ type: 'command', command: `node "${hook}"`, async: true, timeout: 10 }] }];
   const downstream = userStatusLine().join(' ');
   const settings = {
+    // The fleet tools may be used without a prompt (they only touch ~/.claude/fleet).
+    permissions: { allow: ['mcp__fleet'] },
     hooks: { SessionStart: entry, UserPromptSubmit: entry, Notification: entry, Stop: entry, SessionEnd: entry },
     statusLine: { type: 'command', command: `python "${tap}"${downstream ? ' ' + downstream : ''}` },
   };
@@ -49,6 +52,25 @@ function writeHookSettings(): string {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(settings, null, 2));
   return file;
+}
+
+/** Per-session: the fleet MCP server (it must know which session it serves) and the agent rules. */
+function sessionArgs(sessionId: string): string[] {
+  const fwd = (p: string) => p.replace(/\\/g, '/');
+  const file = path.join(app.getPath('userData'), 'mcp', `${sessionId}.json`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const server = { type: 'stdio', command: 'node', args: [fwd(path.join(__dirname, 'fleet', 'mcp.js')), '--session', sessionId] };
+  fs.writeFileSync(file, JSON.stringify({ mcpServers: { fleet: server } }, null, 2));
+  return ['--mcp-config', file, '--append-system-prompt-file', path.join(ROOT, 'docs', 'agent-rules.md')];
+}
+
+// The tabs that were open, so the next start can offer to resume them.
+const openTabsFile = () => path.join(app.getPath('userData'), 'open-tabs.json');
+function rememberTabs(tabs: HostedTab[]): void {
+  try { fs.writeFileSync(openTabsFile(), JSON.stringify(tabs.map((t) => ({ sessionId: t.sessionId, cwd: t.cwd })), null, 1)); } catch { /* */ }
+}
+function previousTabs(): { sessionId: string; cwd: string }[] {
+  try { return JSON.parse(fs.readFileSync(openTabsFile(), 'utf8')); } catch { return []; }
 }
 
 function createWindow(): void {
@@ -65,7 +87,7 @@ function createWindow(): void {
 
 function notifyNewTickets(snap: Snapshot, initial: boolean): void {
   for (const t of snap.tickets) {
-    const key = `${t.sessionId}:${t.since}`;
+    const key = t.key;
     if (notified.has(key)) continue;
     notified.add(key);
     if (initial || !Notification.isSupported()) continue; // do not announce what was already waiting at start-up
@@ -96,7 +118,10 @@ app.whenReady().then(() => {
     // Hosted sessions get the fleet hooks through --settings (per process; nothing global is touched).
     hookSettings: flag('no-hooks') ? null : writeHookSettings(),
     send: (channel, ...args) => win?.webContents.send(channel, ...args),
+    sessionArgs: flag('no-fleet') ? undefined : sessionArgs,
+    onTabsChanged: rememberTabs,
   });
+  const lastTime = previousTabs(); // read before any tab of this run overwrites it
   createWindow();
 
   const watcher = new FleetWatcher({ ...defaultWatcherOptions(), stalledAfterMs: Number(flagValue('stalled-min') ?? 10) * 60_000 });
@@ -125,6 +150,19 @@ app.whenReady().then(() => {
     const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], defaultPath: SCRATCH });
     return r.canceled ? null : r.filePaths[0];
   });
+  ipcMain.handle('tabs:previous', () => lastTime);
+  // The user closes a ticket himself (the fallback when the agent did not): an agent's ticket file, or a derived one.
+  ipcMain.handle('ticket:close', (_e, t: { sessionId: string; key: string; title: string; ticketId?: string }) => {
+    if (t.ticketId) closeTickets(fleetDir(), t.sessionId, 'user', t.ticketId);
+    else closeDerived(fleetDir(), t.sessionId, t.key, t.title);
+    return true;
+  });
+  // Free a resource whose holder is stuck: it goes to the next in line.
+  ipcMain.handle('resource:free', (_e, resource: string) => {
+    const l = readLock(fleetDir(), resource);
+    return unlock(fleetDir(), resource, l?.holder ?? '', true);
+  });
+  pruneTickets(fleetDir(), 7 * 24 * 3600_000);
   ipcMain.handle('app:defaults', () => ({ cwd: SCRATCH, renderer: termRenderer }));
 
   const port = flagValue('dev-control');

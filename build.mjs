@@ -8,6 +8,9 @@ const builds = [
   { ...common, entryPoints: ['src/main/main.ts'], outfile: 'out/main.js', platform: 'node', format: 'cjs', external: ['electron', 'node-pty'] },
   { ...common, entryPoints: ['src/main/preload.ts'], outfile: 'out/preload.js', platform: 'node', format: 'cjs', external: ['electron'] },
   { ...common, entryPoints: ['src/renderer/renderer.ts'], outfile: 'out/renderer/renderer.js', platform: 'browser', format: 'iife', loader: { '.css': 'css' } },
+  // The fleet MCP server and the `fleet` command: plain Node scripts, started by Claude Code / agents, not by Electron.
+  { ...common, entryPoints: ['src/fleet/mcp.ts'], outfile: 'out/fleet/mcp.js', platform: 'node', format: 'cjs' },
+  { ...common, entryPoints: ['src/fleet/cli.ts'], outfile: 'out/fleet/cli.js', platform: 'node', format: 'cjs' },
   { ...common, entryPoints: ['tools/fleet-probe.ts'], outfile: 'out/tools/fleet-probe.js', platform: 'node', format: 'cjs' },
 ];
 mkdirSync('out/renderer', { recursive: true });

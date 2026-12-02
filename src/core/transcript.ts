@@ -3,7 +3,7 @@
 
 export type Phase = 'working' | 'idle';
 export type Status = 'working' | 'you' | 'finished' | 'stalled' | 'ended';
-export type TicketKind = 'decision' | 'permission';
+export type TicketKind = 'decision' | 'permission' | 'review';
 
 export interface SessionState {
   sessionId: string;
@@ -279,6 +279,8 @@ export interface Ticket {
   context: string; // the agent's last message (run-up + question)
   steps: Step[]; // the agent's last steps before the question, oldest first
   options: string[]; // answer options listed at the end of the question ("a. ...", "1. ..."), if any
+  source?: 'agent' | 'derived'; // made by the agent with ask, or derived here from the transcript / hooks (default)
+  ticketId?: string; // the ticket file's id, for agent tickets
 }
 
 /** The "Waiting on you" ticket this session implies, if any. */

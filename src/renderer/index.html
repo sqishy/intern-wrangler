@@ -14,14 +14,16 @@
       <h1>Agent IDE</h1>
       <span id="session-count" class="muted"></span>
       <div role="tablist" aria-label="Views" class="views">
-        <button type="button" role="tab" aria-selected="true" class="view on">Workspace</button>
-        <button type="button" role="tab" aria-selected="false" class="view" disabled title="Queue tab: build step 4">Queue</button>
+        <button type="button" role="tab" aria-selected="true" class="view on" id="view-work">Workspace</button>
+        <button type="button" role="tab" aria-selected="false" class="view" id="view-queue">Queue <span id="queue-badge" class="badge" hidden></span></button>
       </div>
     </div>
     <div id="summary" class="summary"></div>
   </header>
 
-  <div class="work">
+  <div id="banner" class="banner" hidden></div>
+
+  <div class="work" id="work-view">
     <aside class="status" aria-label="Status">
       <h2>Status</h2>
       <div id="status-list"></div>
@@ -64,6 +66,7 @@
       </div>
     </aside>
   </div>
+  <div id="queue-view" class="queue" hidden></div>
 </div>
 <script src="renderer.js"></script>
 </body>

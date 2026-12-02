@@ -37,7 +37,7 @@ describe('FleetWatcher', () => {
     const events = path.join(root, 'fleet', 'events.jsonl');
     const statusDir = path.join(root, 'fleet', 'status');
 
-    w = new FleetWatcher({ projectsDir: projects, eventsFile: events, statusDir, activeWithinMs: 24 * 3600_000, stalledAfterMs: 600_000, rescanMs: 500, debounceMs: 20 });
+    w = new FleetWatcher({ projectsDir: projects, eventsFile: events, statusDir, fleetDir: path.join(root, 'fleet'), activeWithinMs: 24 * 3600_000, stalledAfterMs: 600_000, rescanMs: 500, debounceMs: 20 });
     const first = nextSnapshot(w, (s) => s.sessions.length > 0);
     w.start();
     let snap = await first;

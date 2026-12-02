@@ -1,0 +1,140 @@
+// The fleet MCP server: one per session, over stdio (newline-delimited JSON-RPC 2.0).
+// Started by Claude Code from the --mcp-config the app writes for each hosted tab:  node out/fleet/mcp.js --session <id>
+// Tools: ask, close, wait_for, done_waiting, lock, unlock. Rules for agents: docs/agent-rules.md.
+import * as path from 'node:path';
+import * as readline from 'node:readline';
+import {
+  clearWait, closeTickets, createTicket, fleetDir, lock, setWait, unlock, type TicketKind,
+} from './store';
+
+const arg = (name: string) => { const i = process.argv.indexOf(`--${name}`); return i >= 0 ? process.argv[i + 1] : undefined; };
+const SESSION = arg('session') ?? process.env.AGENT_IDE_SESSION_ID ?? '';
+const DIR = fleetDir();
+const CLI = path.join(__dirname, 'cli.js').replace(/\\/g, '/');
+
+export const TOOLS = [
+  {
+    name: 'ask',
+    description: 'Put a question to the user in his "Waiting on you" list. Use it whenever you need a decision, a review or an answer from him, then end your turn: his reply arrives as a normal message. Close it with `close` once his message has answered it.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'A few words, e.g. "Inn roof overhang"' },
+        question: { type: 'string', description: 'The question itself, with the context he needs' },
+        options: { type: 'array', items: { type: 'string' }, description: 'Optional choices, e.g. ["a. 1 block", "b. 2 blocks"]' },
+        kind: { type: 'string', enum: ['decision', 'review'], description: 'decision (default) or review (finished work to look at)' },
+      },
+      required: ['title', 'question'],
+    },
+  },
+  {
+    name: 'close',
+    description: 'Close your open question(s) in his list, once his message answered them. Without an id, closes all of yours.',
+    inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'Ticket id from ask (optional)' } } },
+  },
+  {
+    name: 'wait_for',
+    description: 'Say that you are waiting on another agent (by its name or session id) for something, so the Queue shows who waits on whom. Call done_waiting when it has arrived.',
+    inputSchema: {
+      type: 'object',
+      properties: { agent: { type: 'string', description: 'The other agent: its name or session id' }, why: { type: 'string', description: 'What you are waiting for, e.g. "the road plan"' } },
+      required: ['agent', 'why'],
+    },
+  },
+  { name: 'done_waiting', description: 'You are no longer waiting (clears wait_for).', inputSchema: { type: 'object', properties: {} } },
+  {
+    name: 'lock',
+    description: 'Take a shared resource only one agent may use at a time (e.g. "blender", "world-save", "gradle"). Never blocks: answers "granted", or your place in line plus a command to run in the background that exits when the resource is yours. Always unlock when done.',
+    inputSchema: {
+      type: 'object',
+      properties: { resource: { type: 'string' }, doing: { type: 'string', description: 'What you will do with it, shown to others' } },
+      required: ['resource', 'doing'],
+    },
+  },
+  {
+    name: 'unlock',
+    description: 'Let go of a resource you hold (the next in line gets it at once), or leave its line.',
+    inputSchema: { type: 'object', properties: { resource: { type: 'string' } }, required: ['resource'] },
+  },
+];
+
+function text(t: string, isError = false) { return { content: [{ type: 'text', text: t }], ...(isError ? { isError: true } : {}) }; }
+
+export function callTool(name: string, a: Record<string, unknown>, session = SESSION, dir = DIR): ReturnType<typeof text> {
+  if (!session) return text('fleet: this server was started without --session <id>, so it cannot tell who you are.', true);
+  const s = (k: string) => (typeof a[k] === 'string' ? (a[k] as string).trim() : '');
+  switch (name) {
+    case 'ask': {
+      if (!s('title') || !s('question')) return text('ask needs a title and a question.', true);
+      const options = Array.isArray(a.options) ? a.options.filter((o): o is string => typeof o === 'string') : [];
+      const kind: TicketKind = s('kind') === 'review' ? 'review' : 'decision';
+      const t = createTicket(dir, { session_id: session, kind, title: s('title'), question: s('question'), options });
+      return text(`Question ${t.id} is in his list. End your turn now; his answer comes as a normal message. Call close when it has answered the question.`);
+    }
+    case 'close': {
+      const ids = closeTickets(dir, session, 'agent', s('id') || undefined);
+      return text(ids.length ? `Closed ${ids.join(', ')}.` : 'You have no open questions.');
+    }
+    case 'wait_for': {
+      if (!s('agent') || !s('why')) return text('wait_for needs agent and why.', true);
+      setWait(dir, session, { type: 'agent', id: s('agent'), why: s('why') });
+      return text(`Noted: you are waiting on ${s('agent')} for ${s('why')}. Call done_waiting when it arrives.`);
+    }
+    case 'done_waiting':
+      return text(clearWait(dir, session) ? 'No longer waiting.' : 'You were not waiting on anything.');
+    case 'lock': {
+      if (!s('resource')) return text('lock needs a resource.', true);
+      const r = lock(dir, s('resource'), session, s('doing') || 'unspecified');
+      if (r.granted) return text(`Granted: you hold "${r.resource}". Call unlock with resource "${r.resource}" as soon as you are done with it.`);
+      return text(`"${r.resource}" is held by session ${r.holder} (${r.holderDoing || 'no note'}). You are #${r.position} in line.\n` +
+        `Run this as a background command (run_in_background) and end your turn or do other work; it exits when "${r.resource}" is yours, and you will be woken:\n` +
+        `node "${CLI}" await ${r.resource} --session ${session}\n` +
+        `To leave the line instead, call unlock with resource "${r.resource}".`);
+    }
+    case 'unlock': {
+      if (!s('resource')) return text('unlock needs a resource.', true);
+      const r = unlock(dir, s('resource'), session);
+      if (!r.released) return text(`You neither hold "${s('resource')}" nor wait for it.`);
+      return text(r.next ? `Released. It went to session ${r.next}, next in line.` : 'Released. Nobody was waiting.');
+    }
+    default:
+      return text(`Unknown tool ${name}.`, true);
+  }
+}
+
+// ---------- JSON-RPC over stdio ----------
+function send(msg: unknown): void { process.stdout.write(JSON.stringify(msg) + '\n'); }
+
+function handle(m: { id?: number | string; method?: string; params?: Record<string, unknown> }): void {
+  const reply = (result: unknown) => { if (m.id !== undefined) send({ jsonrpc: '2.0', id: m.id, result }); };
+  const fail = (code: number, message: string) => { if (m.id !== undefined) send({ jsonrpc: '2.0', id: m.id, error: { code, message } }); };
+  switch (m.method) {
+    case 'initialize':
+      return reply({
+        protocolVersion: (m.params?.protocolVersion as string) ?? '2025-06-18',
+        capabilities: { tools: {} },
+        serverInfo: { name: 'fleet', version: '0.1.0' },
+        instructions: 'Fleet tools: ask the user through his waiting list, say what you wait on, and take turns on shared resources. Rules: docs/agent-rules.md in agent-ide.',
+      });
+    case 'ping': return reply({});
+    case 'tools/list': return reply({ tools: TOOLS });
+    case 'tools/call': {
+      const p = m.params as { name?: string; arguments?: Record<string, unknown> } | undefined;
+      try { return reply(callTool(p?.name ?? '', p?.arguments ?? {})); } catch (e) { return reply(text(`fleet error: ${e}`, true)); }
+    }
+    default:
+      if (m.method?.startsWith('notifications/')) return; // initialized, cancelled: nothing to do
+      return fail(-32601, `Method not found: ${m.method}`);
+  }
+}
+
+if (require.main === module) {
+  const rl = readline.createInterface({ input: process.stdin });
+  rl.on('line', (line) => {
+    if (!line.trim()) return;
+    let m: unknown;
+    try { m = JSON.parse(line); } catch { return send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
+    if (Array.isArray(m)) m.forEach((x) => handle(x)); else handle(m as Parameters<typeof handle>[0]);
+  });
+  rl.on('close', () => process.exit(0));
+}
