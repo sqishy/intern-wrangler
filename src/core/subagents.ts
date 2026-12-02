@@ -1,7 +1,8 @@
 // Is a session's subagent (or in-process teammate) still working? Read from its transcript under
 // <session>/subagents/agent-*.jsonl: the last conversation line tells. An assistant line that ended its turn (end_turn /
 // stop_sequence) means done (a teammate then sits idle waiting for messages); a tool call, a tool result, a message just
-// received or a block still streaming means working. Pure part: `subagentWorking`; fs part: `countWorkingSubagents`.
+// received or a block still streaming means working. A tool result marked `toolEndsTurn` (SubagentHandback: the report went
+// to the caller) means done, and so does `"finished":true` in the agent's .meta.json. Pure part: `subagentWorking`; fs part: `countWorkingSubagents`.
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
@@ -12,13 +13,13 @@ export function subagentWorking(lines: string[]): boolean | null {
   for (let i = lines.length - 1; i >= 0; i--) {
     const l = lines[i];
     if (!CONV.test(l.slice(0, 4000))) continue;
-    let o: { type?: string; message?: { stop_reason?: string | null } };
+    let o: { type?: string; toolEndsTurn?: boolean; message?: { stop_reason?: string | null } };
     try { o = JSON.parse(l); } catch { continue; }
     if (o.type === 'assistant') {
       const r = o.message?.stop_reason;
       return !(r === 'end_turn' || r === 'stop_sequence');
     }
-    if (o.type === 'user') return true;
+    if (o.type === 'user') return !o.toolEndsTurn;
   }
   return null;
 }
@@ -28,6 +29,10 @@ const cache = new Map<string, Cached>();
 const TAIL = 256 * 1024;
 /** A subagent silent for this long is not counted, whatever its last line says (crashed or abandoned). */
 export const SUBAGENT_STALE_MS = 30 * 60_000;
+
+function metaFinished(meta: string): boolean {
+  try { return JSON.parse(fs.readFileSync(meta, 'utf8')).finished === true; } catch { return false; }
+}
 
 /** How many of a session's subagents are working now. `transcript` is the session's own .jsonl file. */
 export function countWorkingSubagents(transcript: string, now = Date.now()): number {
@@ -41,6 +46,7 @@ export function countWorkingSubagents(transcript: string, now = Date.now()): num
     let st: fs.Stats;
     try { st = fs.statSync(file); } catch { continue; }
     if (now - st.mtimeMs > SUBAGENT_STALE_MS) { cache.delete(file); continue; }
+    if (metaFinished(file.replace(/\.jsonl$/, '.meta.json'))) { cache.delete(file); continue; }
     const c = cache.get(file);
     if (c && c.mtime === st.mtimeMs && c.size === st.size) { if (c.working) n++; continue; }
     let working = false;

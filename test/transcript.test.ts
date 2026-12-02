@@ -279,5 +279,8 @@ describe('subagents', () => {
     expect(subagentWorking([u, a('tool_use'), '{"type":"attachment"}'])).toBe(true);
     expect(subagentWorking([u, a(null)])).toBe(true); // still streaming
     expect(subagentWorking(['{"type":"mode"}'])).toBe(null);
+    // SubagentHandback's result ends the subagent's turn: done, not working (Solcruz builder showed "Subagents working", 2026-12-02)
+    const handback = JSON.stringify({ type: 'user', toolEndsTurn: true, message: { content: [{ type: 'tool_result' }] } });
+    expect(subagentWorking([a('tool_use'), handback])).toBe(false);
   });
 });
