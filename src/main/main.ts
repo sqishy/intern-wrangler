@@ -5,6 +5,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { fromGitBash } from '../core/links';
+import { post } from './postman';
 import { FleetWatcher, defaultWatcherOptions, type Snapshot } from '../core/fleetWatcher';
 import { PtyHost, type HostedTab } from './ptyHost';
 import { PidChecker } from './procs';
@@ -306,6 +307,8 @@ app.whenReady().then(async () => {
     await shell.openExternal(url);
     return true;
   });
+  // A message from him to a session (Forward / Tell the sender in the Messages tab), delivered by the postman.
+  ipcMain.handle('msg:post', (_e, to: string, text: string) => post(app.getPath('userData'), to, text));
   // Free a resource whose holder is stuck: it goes to the next in line.
   ipcMain.handle('resource:free', (_e, resource: string) => {
     const l = readLock(fleetDir(), resource);

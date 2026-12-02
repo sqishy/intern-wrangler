@@ -406,3 +406,22 @@ and the most recently active of them are kept). Checked on his machine (read-onl
 - Old addresses: a renamed session's earlier address is learned from delivered messages (receiver's `origin.name` = sender's address at
   the time; the sender's `to` = the receiver's address) and from `~/.claude/fleet/addresses.json`, which the watcher keeps from Claude
   Code's registry (every address seen per session). Without it a message to a pre-rename name looked unaddressed and was misflagged.
+
+## Forward / Tell the sender (M4, checked live 2026-12-02 with test sessions)
+
+- **Mechanism: the postman** (`src/main/postman.ts`). Nothing is typed into any session's input. The app runs a one-shot
+  `claude -p --model haiku --name agent-ide-postman --session-id <uuid> --allowedTools SendMessage,ToolSearch --settings
+  {"disableAllHooks":true}` in `<userData>/agent-ide-postman`, prompt on stdin: one SendMessage with the exact text between BEGIN/END.
+  Checked first by hand: a print-mode session can SendMessage to an interactive one by address; the receiver sees a peer message
+  from `agent-ide-postman`. After the run the app reads the postman's own transcript and checks the SendMessage `to` and `message`
+  are exactly what it asked for (else it reports "the postman changed the text"). Cost: one small Haiku call, ~10-30 s. Nothing global.
+- **Texts:** Forward = `[Forwarded by the user from Agent IDE] <from> sent this to <to> at <time>; it looks meant for you.` + the
+  original. Tell the sender = `[From the user, via Agent IDE] Your message to <to> at <time> ("<first line>") <went to X but looks
+  meant for Y | was not delivered | went to a session that has ended>. <I forwarded it to Z | Its address now is "Y". Look addresses
+  up with the fleet who tool right before sending.>`
+- **UI:** on a flagged message: "Forward to" (running sessions, the one it looks meant for preselected), Forward, Tell the sender
+  (disabled when the sender is not running). Results go to the Sent list. In the feed the postman shows as "you, via the app"; its
+  sessions are hidden from Status (cwd folder `agent-ide-postman`).
+- Live: B sent "gamma-test: the colour palette is ready" to alpha-test → flagged "may be meant for gamma-test" → Forward delivered it
+  to gamma-test (its transcript has the peer message with the exact text) → Tell the sender reached B.
+- A session with no transcript yet (never prompted) is not in the snapshot, so it cannot be flagged or picked as a target.

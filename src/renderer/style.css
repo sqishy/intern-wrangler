@@ -166,6 +166,12 @@ button, input { font-family: inherit; }
 .m-first { color: #c9ccd1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto; }
 .m-flags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .m-flag { font-size: 12px; color: #e06c9f; }
+.m-acts { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
+.m-acts-label { font-size: 12px; color: var(--muted); }
+.m-pick { font: inherit; font-size: 12px; color: var(--text); background: var(--panel); border: 1px solid #343840; border-radius: 6px; padding: 3px 6px; max-width: 260px; }
+.m-act { font-size: 12px; padding: 4px 10px; border-radius: 6px; border: 1px solid #343840; background: var(--chip); color: var(--text); cursor: pointer; }
+.m-act:hover:not([disabled]) { border-color: var(--tab-sel-border); }
+.m-act[disabled] { opacity: .5; cursor: default; }
 .m-body { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; color: #e6e8eb; background: var(--panel); border-radius: 6px; padding: 10px 12px; cursor: text; }
 .chain { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 8px; padding: 12px 14px; border-radius: 10px; background: var(--bar); border: 1px solid var(--line); }
 .chain .edge { font-size: 13px; color: var(--muted); }

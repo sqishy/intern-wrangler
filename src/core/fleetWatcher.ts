@@ -98,6 +98,8 @@ interface Tracked { state: SessionState; tailer: LineTailer; slug: string }
 // A state-determining line: the first read widens its window until it has one.
 const HAS_TURN = /"type":"(assistant|user)"/;
 
+const isPostman = (cwd: string | null) => !!cwd && path.basename(cwd) === 'agent-ide-postman';
+
 export class FleetWatcher extends EventEmitter {
   private sessions = new Map<string, Tracked>(); // by file path
   private bySessionId = new Map<string, Tracked>();
@@ -342,6 +344,7 @@ export class FleetWatcher extends EventEmitter {
     for (const [file, t] of this.sessions) {
       const s = t.state;
       if (s.lastActivity === 0) continue;
+      if (isPostman(s.cwd)) continue; // the app's own one-shot messenger (src/main/postman.ts): only its messages are shown
       // A known claude process that is gone means the session ended (also when it crashed and sent no SessionEnd).
       let liveness: Liveness = s.ended ? 'dead' : 'unknown';
       if (!s.ended && s.pid != null && this.opts.pidAlive) {
@@ -428,7 +431,11 @@ export class FleetWatcher extends EventEmitter {
   private feed(sessions: SessionView[]): FeedItem[] {
     const logs = new Map<string, MsgLog>();
     for (const t of this.sessions.values()) if (t.state.msgs.sent.length || t.state.msgs.received.length) logs.set(t.state.sessionId, t.state.msgs);
-    return buildFeed(logs, sessions.map((v) => ({ sessionId: v.sessionId, address: v.address, title: v.title ?? v.project, ended: v.status === 'ended' })), 200, this.addressBook ?? new Map());
+    const fs_ = sessions.map((v) => ({ sessionId: v.sessionId, address: v.address, title: v.title ?? v.project, ended: v.status === 'ended' }));
+    for (const t of this.sessions.values()) {
+      if (isPostman(t.state.cwd)) fs_.push({ sessionId: t.state.sessionId, address: 'you, via the app', title: 'you, via the app', ended: true });
+    }
+    return buildFeed(logs, fs_, 200, this.addressBook ?? new Map());
   }
 
   private publish(now: number, force: boolean): void {

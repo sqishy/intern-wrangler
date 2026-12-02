@@ -5,6 +5,7 @@ import { WebglAddon } from '@xterm/addon-webgl';
 import { linkifyText, linksForRow, readingsForRow, registerTerminalLinks, type LinkApi } from './termLinks';
 import { TERMINAL_OPTIONS, TERMINAL_THEME, loadTerminalFont } from './termTheme';
 import type { Snapshot, SessionView } from '../core/fleetWatcher';
+import type { FeedItem } from '../core/messages';
 import type { Ticket } from '../core/transcript';
 import { formatContext, formatReset, type ContextUse, type Level } from '../core/usage';
 import { isRunning } from '../core/transcript';
@@ -38,6 +39,7 @@ interface IdeApi extends LinkApi {
   freeResource(resource: string): Promise<{ released: boolean; next: string | null }>;
   rename(sessionId: string, name: string): Promise<boolean>;
   nameSynced(sessionId: string, name: string): Promise<boolean>;
+  postMessage(to: string, text: string): Promise<{ ok: boolean; detail: string }>;
 }
 declare global { interface Window { ide: IdeApi; __dev: unknown } }
 const ide = window.ide;
@@ -907,6 +909,63 @@ const msgOpen = new Set<string>();
 let msgsOnlyFlagged = localStorage.getItem('msgsOnlyFlagged') === '1';
 let msgsSig = '';
 
+// M4: act on a flagged message. Both go out through the postman (a one-shot `claude -p` that makes one SendMessage call with the
+// exact text; src/main/postman.ts), so nothing is typed into anyone's input and the text says it comes from him.
+const forwarded = new Map<string, string>(JSON.parse(localStorage.getItem('forwarded') ?? '[]') as [string, string][]);
+const posting = new Set<string>();
+function when(at: number): string { return new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
+function firstLine(body: string): string { const l = body.split('\n').find((x) => x.trim()) ?? ''; return l.length > 90 ? l.slice(0, 89) + '…' : l; }
+
+function msgActions(m: FeedItem): HTMLElement {
+  const box = h('span', { class: 'm-acts' });
+  const live = snap.sessions.filter((s) => s.address && s.status !== 'ended' && s.sessionId !== m.from.sessionId);
+  // Forward to…
+  const pick = h('select', { class: 'm-pick', 'aria-label': 'Forward to which session' }) as HTMLSelectElement;
+  for (const s of live) {
+    const o = h('option', { value: s.sessionId }, `${displayName(s)}${s.address !== displayName(s) ? ` (${s.address})` : ''}`) as HTMLOptionElement;
+    if (s.sessionId === m.meantFor) o.selected = true;
+    pick.append(o);
+  }
+  const fwd = h('button', { type: 'button', class: 'm-act' }, posting.has(`f:${m.key}`) ? 'Forwarding…' : forwarded.has(m.key) ? 'Forward again' : 'Forward');
+  if (!live.length || posting.has(`f:${m.key}`)) fwd.setAttribute('disabled', '');
+  fwd.onclick = async (e) => {
+    e.stopPropagation();
+    const target = snap.sessions.find((s) => s.sessionId === pick.value);
+    if (!target?.address) return;
+    const text = `[Forwarded by the user from Agent IDE] ${m.from.name} sent this to ${m.to.name} at ${when(m.at)}; it looks meant for you.\n\n${m.body}`;
+    posting.add(`f:${m.key}`); msgsSig = ''; render();
+    const r = await ide.postMessage(target.address, text);
+    posting.delete(`f:${m.key}`);
+    if (r.ok) { forwarded.set(m.key, target.address); localStorage.setItem('forwarded', JSON.stringify([...forwarded].slice(-300))); }
+    logSent(r.ok ? `Forwarded ${m.from.name}'s message to ${target.address}.` : `Forwarding failed: ${r.detail}`);
+    msgsSig = ''; render();
+  };
+  // Tell the sender
+  const sender = m.from.sessionId ? snap.sessions.find((s) => s.sessionId === m.from.sessionId) : undefined;
+  const tell = h('button', { type: 'button', class: 'm-act' }, posting.has(`t:${m.key}`) ? 'Telling…' : 'Tell the sender');
+  if (!sender?.address || sender.status === 'ended' || posting.has(`t:${m.key}`)) { tell.setAttribute('disabled', ''); tell.title = 'The sender is not running'; }
+  tell.onclick = async (e) => {
+    e.stopPropagation();
+    if (!sender?.address) return;
+    const meant = m.meantFor ? snap.sessions.find((s) => s.sessionId === m.meantFor) : undefined;
+    const why = m.status === 'failed' ? 'was not delivered' : m.flags.some((f) => f.endsWith('has ended')) ? 'went to a session that has ended'
+      : meant ? `went to ${m.to.name} but looks meant for ${displayName(meant)}` : 'may have gone to the wrong session';
+    const fw = forwarded.get(m.key);
+    const after = fw ? `I forwarded it to ${fw}, so there is no need to send it again.`
+      : meant?.address ? `Its address now is "${meant.address}". Look addresses up with the fleet \`who\` tool right before sending.`
+      : 'Look the address up with the fleet `who` tool right before sending.';
+    const text = `[From the user, via Agent IDE] Your message to ${m.to.name} at ${when(m.at)} ("${firstLine(m.body)}") ${why}. ${after}`;
+    posting.add(`t:${m.key}`); msgsSig = ''; render();
+    const r = await ide.postMessage(sender.address, text);
+    posting.delete(`t:${m.key}`);
+    logSent(r.ok ? `Told ${sender.address} about its message.` : `Telling the sender failed: ${r.detail}`);
+    msgsSig = ''; render();
+  };
+  for (const el of [pick, fwd, tell]) el.addEventListener('click', (e) => e.stopPropagation());
+  box.append(h('span', { class: 'm-acts-label' }, 'Forward to'), pick, fwd, tell);
+  return box;
+}
+
 function renderMessages(now: number): void {
   const flagged = snap.messages.filter((m) => m.flags.length);
   const badge = $('msgs-badge');
@@ -916,7 +975,7 @@ function renderMessages(now: number): void {
   box.hidden = view !== 'msgs';
   if (view !== 'msgs') return;
   const list = msgsOnlyFlagged ? flagged : snap.messages;
-  const sig = JSON.stringify([list.map((m) => [m.key, m.status, m.flags, msgOpen.has(m.key)]), msgsOnlyFlagged, Math.floor(now / 30_000)]);
+  const sig = JSON.stringify([list.map((m) => [m.key, m.status, m.flags, msgOpen.has(m.key)]), msgsOnlyFlagged, Math.floor(now / 30_000), [...posting], snap.sessions.map((s) => [s.address, s.status])]);
   if (sig === msgsSig) return;
   msgsSig = sig;
   const only = h('input', { type: 'checkbox', id: 'msgs-only' }) as HTMLInputElement;
@@ -940,7 +999,7 @@ function renderMessages(now: number): void {
         h('span', { class: 'm-time', title: new Date(m.at).toLocaleString() }, ago(m.at, now)),
         nameEl(m.from), h('span', { class: 'm-arrow' }, '→'), nameEl(m.to), chipEl,
         h('span', { class: 'm-first' }, first)),
-      m.flags.length ? h('div', { class: 'm-flags' }, ...m.flags.map((f) => h('span', { class: 'm-flag' }, f))) : null,
+      m.flags.length ? h('div', { class: 'm-flags' }, ...m.flags.map((f) => h('span', { class: 'm-flag' }, f)), msgActions(m)) : null,
       open ? h('div', { class: 'm-body' }, ...linkifyText(m.body, ide, null, logSent)) : null);
     const toggle = () => { if (open) msgOpen.delete(m.key); else msgOpen.add(m.key); msgsSig = ''; render(); };
     row.onclick = (e) => { if (!(e.target as HTMLElement).closest('a, button')) toggle(); };

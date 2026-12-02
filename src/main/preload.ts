@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld('ide', {
   resolvePaths: (cwd: string | null, targets: string[]) => ipcRenderer.invoke('path:resolve', cwd, targets),
   openPath: (abs: string) => ipcRenderer.invoke('path:open', abs),
   openUrl: (url: string) => ipcRenderer.invoke('url:open', url),
+  postMessage: (to: string, text: string) => ipcRenderer.invoke('msg:post', to, text),
   rename: (sessionId: string, name: string) => ipcRenderer.invoke('session:rename', sessionId, name),
   nameSynced: (sessionId: string, name: string) => ipcRenderer.invoke('session:nameSynced', sessionId, name),
   hostTabs: () => ipcRenderer.invoke('pty:list'),
