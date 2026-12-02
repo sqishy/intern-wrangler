@@ -299,6 +299,22 @@ app.whenReady().then(async () => {
       folder: autoNameFolder(st.cwd), title: st.aiTitle ?? st.customTitle, first: firstPrompt(view.file), latest: st.lastPrompt, reply: st.lastAssistantText,
     });
   });
+  // Images pasted into the question box: saved as files for the session to read by path.
+  ipcMain.handle('pasted:save', (_e, sessionId: string, images: { type: string; data: Uint8Array }[]) => {
+    try {
+      const day = new Date().toISOString().slice(0, 10);
+      const dir = path.join(fleetDir(), 'pasted', day);
+      fs.mkdirSync(dir, { recursive: true });
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(11, 23);
+      const paths = images.map((im, i) => {
+        const ext = /png/.test(im.type) ? 'png' : /jpe?g/.test(im.type) ? 'jpg' : /gif/.test(im.type) ? 'gif' : /webp/.test(im.type) ? 'webp' : 'png';
+        const file = path.join(dir, `${sessionId.slice(0, 8)}-${stamp}-${i + 1}.${ext}`);
+        fs.writeFileSync(file, Buffer.from(im.data));
+        return file;
+      });
+      return { paths, error: '' };
+    } catch (e) { return { paths: [], error: (e as Error).message }; }
+  });
   ipcMain.handle('order:set', (_e, order: string[]) => { writeOrder(watcher.opts.fleetDir, order, watcher.opts.orderFile); return true; });
   ipcMain.handle('session:tags', (_e, sessionId: string, tags: string[]) => { const t = setTags(watcher.opts.fleetDir, sessionId, tags); watcher.rescan(); return t; });
   ipcMain.handle('session:nameSynced', (_e, sessionId: string, name: string) => { markNameSynced(watcher.opts.fleetDir, sessionId, name); return true; });

@@ -44,6 +44,7 @@ interface IdeApi extends LinkApi, ViewerApi {
   setTags(sessionId: string, tags: string[]): Promise<string[]>;
   setOrder(order: string[]): Promise<boolean>;
   suggestName(sessionId: string): Promise<{ ok: boolean; name: string; detail: string }>;
+  savePasted(sessionId: string, images: { type: string; data: Uint8Array }[]): Promise<{ paths: string[]; error: string }>;
 }
 declare global { interface Window { ide: IdeApi; __dev: unknown } }
 const ide = window.ide;
@@ -844,6 +845,8 @@ function render(): void {
 
 // ---------- waiting list and question pane ----------
 const drafts = new Map<string, string>(); // by ticket key
+/** Images pasted or dropped into the question box, by ticket key (sent with the message as saved PNG paths). */
+const pastedImages = new Map<string, { type: string; data: Uint8Array; url: string }[]>();
 const sentLog: string[] = [];
 const resumeAsked = new Set<string>(); // external sessions whose "Open it here" was clicked once (asks to confirm)
 let paneSig = ''; // what the question pane currently shows; rebuilt only when this changes (keeps the text box's focus)
@@ -961,7 +964,28 @@ function renderQuestion(t: Ticket | null, now: number): void {
     const box = h('textarea', { id: inputId, rows: '2', autocomplete: 'off', placeholder: live ? 'Ask a question, or pick / type your answer' : '' }) as HTMLTextAreaElement;
     box.value = draft;
     const send = h('button', { type: 'submit', class: 'q-send' }, 'Send') as HTMLButtonElement;
-    const sync = () => { send.disabled = !live || box.value.trim() === ''; };
+    const imgs = () => pastedImages.get(t.key) ?? [];
+    const sync = () => { send.disabled = !live || (box.value.trim() === '' && imgs().length === 0); };
+    // Pasted / dropped images: thumbnails under the box, each removable.
+    const thumbs = h('div', { class: 'q-thumbs' });
+    const drawThumbs = () => {
+      thumbs.replaceChildren(...imgs().map((im, i) => {
+        const x = h('button', { type: 'button', class: 'q-thumb-x', 'aria-label': 'Remove this image', title: 'Remove' }, '×');
+        x.onclick = () => { const list = imgs(); URL.revokeObjectURL(list[i].url); list.splice(i, 1); drawThumbs(); sync(); };
+        const img = h('img', { src: im.url, alt: `Pasted image ${i + 1}` });
+        return h('span', { class: 'q-thumb' }, img, x);
+      }));
+      thumbs.hidden = imgs().length === 0;
+    };
+    const addImages = async (files: File[]) => {
+      const list = pastedImages.get(t.key) ?? [];
+      for (const f of files) {
+        if (!f.type.startsWith('image/')) continue;
+        list.push({ type: f.type, data: new Uint8Array(await f.arrayBuffer()), url: URL.createObjectURL(f) });
+      }
+      pastedImages.set(t.key, list);
+      drawThumbs(); sync();
+    };
     if (t.options.length && live) {
       form.append(h('div', { class: 'q-opts' }, ...t.options.map((o) => {
         const b = h('button', { type: 'button', class: 'q-opt' + (draft === o ? ' on' : '') }, o);
@@ -970,16 +994,44 @@ function renderQuestion(t: Ticket | null, now: number): void {
       })));
     }
     form.append(h('label', { for: inputId }, live ? `Message ${name}: ask about it or answer it` : `Message ${name}`), box);
+    form.append(thumbs);
+    drawThumbs();
     box.oninput = () => { drafts.set(t.key, box.value); sync(); };
+    box.addEventListener('paste', (e) => {
+      const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));
+      if (!files.length) return; // plain text pastes as usual
+      e.preventDefault();
+      void addImages(files);
+    });
+    box.addEventListener('dragover', (e) => { if ([...(e.dataTransfer?.items ?? [])].some((i) => i.kind === 'file')) { e.preventDefault(); box.classList.add('drop'); } });
+    box.addEventListener('dragleave', () => box.classList.remove('drop'));
+    box.addEventListener('drop', (e) => {
+      box.classList.remove('drop');
+      const files = [...(e.dataTransfer?.files ?? [])].filter((f) => f.type.startsWith('image/'));
+      if (!files.length) return;
+      e.preventDefault();
+      void addImages(files);
+    });
     // Enter sends, Shift+Enter is a new line (like the terminal).
     box.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!send.disabled) form.requestSubmit(); } };
     form.onsubmit = async (e) => {
       e.preventDefault();
-      const text = box.value.trim();
-      if (!text || !hosted) return;
+      let text = box.value.trim();
+      const images = imgs();
+      if ((!text && !images.length) || !hosted) return;
+      // Images go as files: saved as PNGs in ~/.claude/fleet/pasted/ and their paths added to the message (Claude reads images by
+      // path). Claude Code's own image paste would need his clipboard overwritten, so it is not used.
+      if (images.length) {
+        const r = await ide.savePasted(t.sessionId, images.map((im) => ({ type: im.type, data: im.data })));
+        if (r.error) { logSent(`Could not save the pasted images: ${r.error}`); return; }
+        text = [text, ...r.paths.map((p, i) => `[Image ${i + 1}: ${p.replace(/\\/g, '/')}]`)].filter(Boolean).join('\n');
+      }
       const ok = await ide.send(hosted.id, text);
       if (!ok) { logSent(`Could not send to ${name}: its tab has exited.`); return; }
       drafts.delete(t.key);
+      for (const im of images) URL.revokeObjectURL(im.url);
+      pastedImages.delete(t.key);
+      drawThumbs();
       box.value = '';
       sync();
       logSent(`Sent to ${name}: ${text.length > 80 ? text.slice(0, 80) + '...' : text}`);

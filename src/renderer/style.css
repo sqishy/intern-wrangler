@@ -134,6 +134,11 @@ button, input { font-family: inherit; }
 .q-opt.on { background: #3a2e1f; }
 .q-opt.menu { border-color: #5a4a30; }
 .q-form label { font-size: 13px; color: var(--soft); }
+.q-thumbs { display: flex; flex-wrap: wrap; gap: 8px; }
+.q-thumb { position: relative; display: inline-block; }
+.q-thumb img { display: block; height: 64px; max-width: 160px; object-fit: cover; border-radius: 6px; border: 1px solid #343840; }
+.q-thumb-x { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; border-radius: 999px; border: 1px solid #343840; background: var(--bar); color: var(--text); cursor: pointer; line-height: 16px; padding: 0; }
+.q-form textarea.drop { border-color: var(--tab-sel-border); }
 .q-form textarea { padding: 12px 14px; border-radius: 6px; border: 1px solid #343840; background: var(--term); color: var(--text); font-size: 15px; font-family: inherit; resize: vertical; min-height: 46px; }
 .q-form textarea:disabled { opacity: .5; }
 .q-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }

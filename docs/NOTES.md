@@ -496,3 +496,14 @@ and the most recently active of them are kept). Checked on his machine (read-onl
   dev app), and the Messages feed drops messages from or to their addresses. Checked read-only against his real transcripts: only his
   8 real sessions remain, no envtest/alpha/gamma.
 - Always end test sessions after a test: stopping the dev host (`scratch/host-dev/running.json` pid, `taskkill /T`) ends them all.
+
+## Images in the question box (checked live 2026-12-02)
+
+- Ctrl+V of an image, or dropping image files, onto the question box adds thumbnails under it (× removes); text pastes as before.
+  On Send the images are saved as files in `~/.claude/fleet/pasted/<date>/<session8>-<time>-<n>.<ext>` and their paths are added to
+  the message as `[Image n: C:/...]` lines; Claude reads them by path. Live: a red test image was pasted and sent; the session read
+  the file and answered "red".
+- Why not Claude Code's own image paste (Alt+V reads the system clipboard): the app would have to overwrite his clipboard for each
+  image and wait for Claude Code to read it, while he may be copying something himself. Saved files are reliable and never touch his
+  clipboard. The fleet folder rather than the session's folder: no stray files in his repos (`git status` stays clean).
+- Sending follows the same rule as text: it types into the tab's input like Send always did.
