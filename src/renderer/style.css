@@ -54,7 +54,10 @@ button, input { font-family: inherit; }
 .terminal { flex: 1 1 auto; min-width: 300px; display: flex; flex-direction: column; background: var(--term-bg, var(--term)); }
 .tabs { display: flex; align-items: stretch; gap: 2px; padding: 6px 8px 0; background: var(--bar); border-bottom: 1px solid var(--line); }
 .tabs-label { align-self: center; padding: 0 10px 6px 4px; font-size: 13px; color: #c9ccd1; }
-.tab-strip { display: flex; gap: 2px; overflow-x: auto; min-width: 0; scrollbar-width: none; }
+.tab-strip { display: flex; gap: 2px; overflow-x: auto; min-width: 0; scrollbar-width: none; overscroll-behavior: contain; --fade: 28px; }
+.tab-strip.more-right { mask-image: linear-gradient(to right, #000 calc(100% - var(--fade)), transparent); }
+.tab-strip.more-left { mask-image: linear-gradient(to right, transparent, #000 var(--fade)); }
+.tab-strip.more-left.more-right { mask-image: linear-gradient(to right, transparent, #000 var(--fade), #000 calc(100% - var(--fade)), transparent); }
 .tab { display: flex; align-items: center; gap: 7px; padding: 6px 10px; margin-bottom: -1px; border-radius: 6px 6px 0 0; cursor: pointer; white-space: nowrap; font-size: 13px; color: #c9ccd1; background: transparent; border: 1px solid transparent; }
 .tab.sel { background: var(--tab-sel); border-color: var(--tab-sel-border); border-bottom-color: var(--tab-sel); color: #fff; }
 .tab .q { padding: 0 6px; border-radius: 999px; background: var(--amber); color: #1a1204; font-size: 11px; font-weight: 700; }

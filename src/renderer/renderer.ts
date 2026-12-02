@@ -220,6 +220,7 @@ function closeTab(id: string): void {
 
 function select(s: typeof selected): void {
   selected = s;
+  revealSel = true;
   render();
   if (s?.kind === 'tab') {
     const t = tabs.get(s.id);
@@ -255,6 +256,69 @@ function rows(): Row[] {
   return out;
 }
 function shortPath(p: string): string { return p.split(/[\\/]/).filter(Boolean).pop() ?? p; }
+
+// ---------- tab strip scrolling ----------
+// With many tabs the strip overflows (its scrollbar is hidden). The wheel scrolls it sideways while the pointer is over it, a tab
+// selected from elsewhere is scrolled into view, and a fade marks an edge with more tabs behind it. The smooth movement is our own
+// (requestAnimationFrame): the browser's smooth scrollTo did not move the strip at all in the hidden test window.
+let stripTarget: number | null = null; // where the strip is heading; quick wheel steps add up
+let stripFrame = 0;
+let stripShownSel: string | null = null; // the selected tab last scrolled into view
+let revealSel = false; // select() was called: show the selected tab even if it did not change
+
+/** Glide the strip to `left` over ~180 ms (time-based, so a slow frame rate still lands on time); a new call retargets. */
+function scrollStripTo(strip: HTMLElement, left: number): void {
+  const max = Math.max(0, strip.scrollWidth - strip.clientWidth);
+  stripTarget = Math.max(0, Math.min(max, left));
+  const from = strip.scrollLeft, to = stripTarget, t0 = performance.now(), dur = 180;
+  if (stripFrame) cancelAnimationFrame(stripFrame);
+  const stepFrame = (now: number) => {
+    const p = Math.min(1, (now - t0) / dur);
+    strip.scrollLeft = from + (to - from) * (1 - (1 - p) ** 3); // ease out
+    if (p < 1) stripFrame = requestAnimationFrame(stepFrame);
+    else { stripFrame = 0; stripTarget = null; }
+  };
+  stripFrame = requestAnimationFrame(stepFrame);
+}
+
+function initTabStrip(): void {
+  const strip = $('tab-strip');
+  strip.addEventListener('wheel', (e) => {
+    if (strip.scrollWidth - strip.clientWidth <= 0) return;
+    const raw = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+    if (!raw) return;
+    e.preventDefault();
+    const step = e.deltaMode === 1 ? raw * 40 : e.deltaMode === 2 ? raw * strip.clientWidth : raw;
+    scrollStripTo(strip, (stripTarget ?? strip.scrollLeft) + step);
+  }, { passive: false });
+  strip.addEventListener('scroll', () => updateStripFade(strip), { passive: true });
+  new ResizeObserver(() => updateStripFade(strip)).observe(strip);
+}
+
+function updateStripFade(strip: HTMLElement): void {
+  const max = strip.scrollWidth - strip.clientWidth;
+  strip.classList.toggle('more-left', max > 1 && strip.scrollLeft > 1);
+  strip.classList.toggle('more-right', max > 1 && strip.scrollLeft < max - 1);
+}
+
+function stripAfterRender(strip: HTMLElement): void {
+  const sel = selected?.kind === 'tab' ? selected.id : null;
+  if (sel !== stripShownSel || revealSel) {
+    stripShownSel = sel;
+    revealSel = false;
+    const t = sel ? tabs.get(sel) : null;
+    const el = t ? strip.querySelector<HTMLElement>(`[data-sid="${t.sessionId}"]`) : null;
+    if (el) {
+      // Keep it clear of the fades too.
+      const fade = 32;
+      const sr = strip.getBoundingClientRect(), er = el.getBoundingClientRect();
+      const left = er.left - sr.left + strip.scrollLeft, right = left + er.width;
+      if (left - fade < strip.scrollLeft) scrollStripTo(strip, left - fade);
+      else if (right + fade > strip.scrollLeft + strip.clientWidth) scrollStripTo(strip, right + fade - strip.clientWidth);
+    }
+  }
+  updateStripFade(strip);
+}
 
 // ---------- renaming ----------
 // His names live in ~/.claude/fleet/names/ (main process); the watcher puts them in every session's title, so the tab, the Status
@@ -324,11 +388,24 @@ function showMenu(x: number, y: number, items: [string, () => void][]): void {
   window.addEventListener('blur', close);
 }
 
-/** The rows at the bottom of a terminal's buffer (not the scrolled-to view). */
-function bottomLines(t: Tab): string[] {
+/**
+ * The rows at the bottom of a terminal's buffer (not the scrolled-to view), with dim text blanked: Claude Code shows a dim
+ * placeholder in an empty input box ('Try "fix lint errors"'), which is not a draft.
+ */
+function bottomLinesNoDim(t: Tab): string[] {
   const b = t.term.buffer.active;
   const out: string[] = [];
-  for (let i = 0; i < t.term.rows; i++) out.push(b.getLine(b.baseY + i)?.translateToString(true) ?? '');
+  for (let i = 0; i < t.term.rows; i++) {
+    const line = b.getLine(b.baseY + i);
+    if (!line) { out.push(''); continue; }
+    let s = '';
+    for (let x = 0; x < line.length; x++) {
+      const c = line.getCell(x);
+      if (!c || c.getWidth() === 0) continue;
+      s += c.isDim() ? ' ' : (c.getChars() || ' ');
+    }
+    out.push(s.trimEnd());
+  }
   return out;
 }
 
@@ -347,7 +424,7 @@ function syncNames(): void {
     if (!t || !t.alive) continue;
     const v = snap.sessions.find((s) => s.sessionId === n.sessionId);
     if (v && (v.midTurn || v.status === 'working' || v.status === 'stalled' || v.status === 'ended')) continue;
-    if (inputBoxEmpty(bottomLines(t)) !== true) continue;
+    if (inputBoxEmpty(bottomLinesNoDim(t)) !== true) continue;
     renameSent.add(key);
     ide.log(`[names] ${n.sessionId}: /rename ${n.name}`);
     void ide.send(t.id, `/rename ${n.name}`).then(() => ide.nameSynced(n.sessionId, n.name));
@@ -466,6 +543,7 @@ function render(): void {
     b.oncontextmenu = (e) => { e.preventDefault(); showMenu(e.clientX, e.clientY, [['Rename', () => startRename(t.sessionId, 'tab', name)]]); };
     return b;
   }));
+  stripAfterRender(strip);
 
   // terminal area: hosted terminal or read-only view
   const ro = $('readonly');
@@ -899,6 +977,7 @@ function renderHostUpdate(u: { waitingFor: string[]; live: number } | null): voi
 
 // ---------- wiring ----------
 async function main(): Promise<void> {
+  initTabStrip();
   document.documentElement.style.setProperty('--term-bg', TERMINAL_THEME.background ?? '#1e1f22');
   await loadTerminalFont();
   defaults = await ide.defaults();
@@ -950,6 +1029,17 @@ window.__dev = {
     return out.join('\n');
   },
   focus: (id: string) => tabs.get(id)?.term.focus(),
+  cellAttrs: (id: string, text: string) => {
+    const t = tabs.get(id); if (!t) return null;
+    const b = t.term.buffer.active;
+    for (let y = b.length - 1; y >= 0; y--) {
+      const line = b.getLine(y); if (!line || !line.translateToString(true).includes(text)) continue;
+      const out: unknown[] = [];
+      for (let x = 0; x < Math.min(line.length, 30); x++) { const c = line.getCell(x)!; out.push([c.getChars(), c.isDim(), c.isItalic(), c.getFgColorMode(), c.getFgColor(), c.isInverse()]); }
+      return out;
+    }
+    return null;
+  },
 };
 
 void main();

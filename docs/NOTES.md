@@ -307,3 +307,16 @@ and the most recently active of them are kept). Checked on his machine (read-onl
   typed in the tab replaced the app's name everywhere, roster included).
 - Clearing his name does not undo the /rename already sent: Claude Code keeps that title, so the app falls back to it.
 - Test helper: `/type` on the dev-control port JSON-parses its text, so a double quote in it fails; use single quotes.
+
+## Tab strip scrolling (checked 2026-12-02, hidden test window, strip narrowed to 300 px with 5 tabs)
+
+- The wheel over the strip scrolls it sideways (vertical or horizontal wheel; `preventDefault`, so the page never scrolls); a tab
+  chosen anywhere (`select()`: Status row, waiting list, Queue, new tab) is scrolled into view clear of the fades, even if it was
+  already the selected tab; `more-left` / `more-right` classes put a 32 px `mask-image` fade on an edge with tabs behind it.
+- The glide is our own, time-based (180 ms ease-out on requestAnimationFrame): the browser's smooth `scrollTo` did not move the
+  strip at all in the hidden test window, and rAF runs at ~2 fps there, so a frame-count animation crawled. Time-based lands on time
+  at any frame rate.
+- **Placeholder text in the input box.** A fresh Claude Code session shows a dim suggestion in its empty box (`❯ Try "fix lint
+  errors"`), SGR dim. The rename sync reads the box with dim cells blanked (`bottomLinesNoDim`), else it would take the suggestion
+  for a draft and wait forever. Checked: a fresh session synced at once; with "my draft" typed it waited. `__dev.cellAttrs(tab, text)`
+  dumps a row's cell attributes for checks like this.
