@@ -1,0 +1,60 @@
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { FleetWatcher, type Snapshot } from '../src/core/fleetWatcher';
+
+let root: string;
+let w: FleetWatcher | null = null;
+beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-ide-fleet-')); });
+afterEach(() => { w?.stop(); w = null; fs.rmSync(root, { recursive: true, force: true }); });
+
+const now = () => new Date().toISOString();
+const userLine = (t: string) => JSON.stringify({ parentUuid: null, isSidechain: false, type: 'user', message: { role: 'user', content: t }, timestamp: now(), cwd: 'C:\\x\\demo' });
+const endLine = (t: string) => JSON.stringify({ parentUuid: 'p', isSidechain: false, type: 'assistant', message: { role: 'assistant', model: 'm', content: [{ type: 'text', text: t }], stop_reason: 'end_turn' }, timestamp: now(), cwd: 'C:\\x\\demo' });
+
+function nextSnapshot(watcher: FleetWatcher, pred: (s: Snapshot) => boolean, ms = 4000): Promise<Snapshot> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout')), ms);
+    const on = (s: Snapshot) => { if (pred(s)) { clearTimeout(timer); watcher.off('snapshot', on); resolve(s); } };
+    watcher.on('snapshot', on);
+  });
+}
+
+describe('FleetWatcher', () => {
+  it('finds sessions, follows appended lines, and merges hook events', async () => {
+    const projects = path.join(root, 'projects');
+    const proj = path.join(projects, 'C--x-demo');
+    fs.mkdirSync(proj, { recursive: true });
+    fs.mkdirSync(path.join(proj, 'S1', 'subagents'), { recursive: true });
+    fs.writeFileSync(path.join(proj, 'S1', 'subagents', 'agent-a.jsonl'), userLine('sub') + '\n');
+    const f = path.join(proj, 'S1.jsonl');
+    fs.writeFileSync(f, userLine('go') + '\n');
+    const old = path.join(proj, 'OLD.jsonl');
+    fs.writeFileSync(old, userLine('ancient') + '\n');
+    const twoDaysAgo = new Date(Date.now() - 48 * 3600_000);
+    fs.utimesSync(old, twoDaysAgo, twoDaysAgo);
+    const events = path.join(root, 'fleet', 'events.jsonl');
+
+    w = new FleetWatcher({ projectsDir: projects, eventsFile: events, activeWithinMs: 24 * 3600_000, stalledAfterMs: 600_000, rescanMs: 500, debounceMs: 20 });
+    const first = nextSnapshot(w, (s) => s.sessions.length > 0);
+    w.start();
+    let snap = await first;
+    expect(snap.sessions.map((s) => s.sessionId)).toEqual(['S1']);
+    expect(snap.sessions[0].status).toBe('working');
+    expect(snap.sessions[0].project).toBe('demo');
+
+    const asked = nextSnapshot(w, (s) => s.tickets.length === 1);
+    fs.appendFileSync(f, endLine('Should I commit it?') + '\n');
+    snap = await asked;
+    expect(snap.sessions[0].status).toBe('you');
+    expect(snap.tickets[0].title).toBe('Should I commit it?');
+
+    // A hook event for the session (the fleet folder appears only now; the rescan picks it up).
+    const working = nextSnapshot(w, (s) => s.sessions[0]?.status === 'working');
+    fs.mkdirSync(path.dirname(events), { recursive: true });
+    fs.appendFileSync(events, JSON.stringify({ ts: Date.now() + 1000, event: 'UserPromptSubmit', session_id: 'S1' }) + '\n');
+    snap = await working;
+    expect(snap.tickets).toEqual([]);
+  });
+});

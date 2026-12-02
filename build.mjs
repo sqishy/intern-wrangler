@@ -1,0 +1,21 @@
+// Bundles the app with esbuild: main (Node/Electron), preload, renderer (browser). Types are checked by `npm run typecheck`.
+import * as esbuild from 'esbuild';
+import { cpSync, mkdirSync } from 'node:fs';
+
+const watch = process.argv.includes('--watch');
+const common = { bundle: true, sourcemap: true, logLevel: 'info', target: 'es2022' };
+const builds = [
+  { ...common, entryPoints: ['src/main/main.ts'], outfile: 'out/main.js', platform: 'node', format: 'cjs', external: ['electron', 'node-pty'] },
+  { ...common, entryPoints: ['src/main/preload.ts'], outfile: 'out/preload.js', platform: 'node', format: 'cjs', external: ['electron'] },
+  { ...common, entryPoints: ['src/renderer/renderer.ts'], outfile: 'out/renderer/renderer.js', platform: 'browser', format: 'iife', loader: { '.css': 'css' } },
+  { ...common, entryPoints: ['tools/fleet-probe.ts'], outfile: 'out/tools/fleet-probe.js', platform: 'node', format: 'cjs' },
+];
+mkdirSync('out/renderer', { recursive: true });
+cpSync('src/renderer/index.html', 'out/renderer/index.html');
+cpSync('node_modules/@xterm/xterm/css/xterm.css', 'out/renderer/xterm.css');
+cpSync('src/renderer/style.css', 'out/renderer/style.css');
+if (watch) {
+  for (const b of builds) (await esbuild.context(b)).watch();
+} else {
+  await Promise.all(builds.map((b) => esbuild.build(b)));
+}

@@ -1,0 +1,184 @@
+import { describe, expect, it } from 'vitest';
+import {
+  applyHookEvent, applyRawLine, deriveStatus, endsInQuestion, lineMatters, newSession, questionLine, ticketFor,
+} from '../src/core/transcript';
+
+// Lines shaped like real Claude Code 2.1 transcript lines (trimmed to the fields that matter).
+const T0 = Date.parse('2026-12-02T18:00:00.000Z');
+const ts = (s: number) => new Date(T0 + s * 1000).toISOString();
+const user = (s: number, content: unknown, extra: object = {}) =>
+  JSON.stringify({ parentUuid: 'p', isSidechain: false, type: 'user', message: { role: 'user', content }, uuid: 'u', timestamp: ts(s), cwd: 'C:\\Users\\x\\IdeaProjects\\demo', sessionId: 'S', ...extra });
+const asst = (s: number, content: unknown[], stop: string | null, extra: object = {}) =>
+  JSON.stringify({ parentUuid: 'p', isSidechain: false, type: 'assistant', message: { model: 'claude-opus-5-5', role: 'assistant', content, stop_reason: stop }, uuid: 'a', timestamp: ts(s), cwd: 'C:\\Users\\x\\IdeaProjects\\demo', sessionId: 'S', ...extra });
+const text = (t: string) => ({ type: 'text', text: t });
+const toolUse = (name: string) => ({ type: 'tool_use', id: 't1', name, input: {} });
+const toolResult = [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }];
+
+function run(lines: string[]) {
+  const s = newSession('S');
+  for (const l of lines) applyRawLine(s, l, T0);
+  return s;
+}
+
+describe('applyLine', () => {
+  it('a prompt starts a turn: working', () => {
+    const s = run([user(0, 'list the files')]);
+    expect(s.phase).toBe('working');
+    expect(s.lastPrompt).toBe('list the files');
+    expect(s.cwd).toBe('C:\\Users\\x\\IdeaProjects\\demo');
+    expect(deriveStatus(s, T0 + 1000)).toBe('working');
+  });
+
+  it('tool use and results keep it working and name the tool', () => {
+    const s = run([user(0, 'go'), asst(1, [{ type: 'thinking', thinking: '' }], 'tool_use'), asst(2, [toolUse('Bash')], 'tool_use')]);
+    expect(s.phase).toBe('working');
+    expect(s.currentTool).toBe('Bash');
+    applyRawLine(s, user(3, toolResult), T0);
+    expect(s.phase).toBe('working');
+  });
+
+  it('end_turn without a question: finished', () => {
+    const s = run([user(0, 'go'), asst(5, [text('Done. Three files changed.')], 'end_turn')]);
+    expect(s.phase).toBe('idle');
+    expect(s.lastAssistantText).toBe('Done. Three files changed.');
+    expect(deriveStatus(s, T0 + 3600_000)).toBe('finished');
+    expect(ticketFor(s)).toBeNull();
+  });
+
+  it('end_turn with a question: waiting on you, with a decision ticket', () => {
+    const s = run([user(0, 'go'), asst(5, [text('The inn is up.\n\nWhich overhang do you want?\n1. One block\n2. Two blocks')], 'end_turn')]);
+    expect(deriveStatus(s, T0 + 10_000)).toBe('you');
+    const t = ticketFor(s)!;
+    expect(t.kind).toBe('decision');
+    expect(t.title).toBe('Which overhang do you want?');
+    expect(t.since).toBe(T0 + 5000);
+  });
+
+  it('working with no new lines for N minutes: stalled', () => {
+    const s = run([user(0, 'go'), asst(1, [toolUse('Bash')], 'tool_use')]);
+    expect(deriveStatus(s, T0 + 9 * 60_000)).toBe('working');
+    expect(deriveStatus(s, T0 + 11 * 60_000)).toBe('stalled');
+    expect(deriveStatus(s, T0 + 3 * 60_000, { stalledAfterMs: 2 * 60_000 })).toBe('stalled');
+  });
+
+  it('an interrupt ends the turn', () => {
+    const s = run([user(0, 'go'), asst(1, [toolUse('Bash')], 'tool_use'), user(2, [text('[Request interrupted by user for tool use]')])]);
+    expect(s.phase).toBe('idle');
+    expect(s.interrupted).toBe(true);
+    expect(deriveStatus(s, T0 + 3000)).toBe('finished');
+  });
+
+  it('a synthetic "No response requested." ends the turn but keeps the real last text', () => {
+    const s = run([
+      user(0, 'go'), asst(1, [text('Should I go on?')], 'end_turn'),
+      user(2, 'x'), asst(3, [text('No response requested.')], 'stop_sequence', { isApiErrorMessage: true, message: { model: '<synthetic>', role: 'assistant', content: [text('No response requested.')], stop_reason: 'stop_sequence' } }),
+    ]);
+    expect(s.phase).toBe('idle');
+    expect(s.lastAssistantText).toBe('Should I go on?');
+  });
+
+  it('a task notification or message from another session starts a turn but is not the prompt', () => {
+    const s = run([user(0, 'real prompt'), asst(1, [text('ok')], 'end_turn'), user(5, '<task-notification>\n<task-id>b1</task-id>')]);
+    expect(s.phase).toBe('working');
+    expect(s.lastPrompt).toBe('real prompt');
+  });
+
+  it('meta user lines (skill bodies) do not start a turn', () => {
+    const s = run([user(0, 'go'), asst(1, [text('ok')], 'end_turn'), user(2, [text('Base directory for this skill')], { isMeta: true })]);
+    expect(s.phase).toBe('idle');
+  });
+
+  it('sidechain lines are ignored', () => {
+    const s = run([user(0, 'go'), asst(1, [text('Done')], 'end_turn'), user(2, 'sub prompt', { isSidechain: true })]);
+    expect(s.phase).toBe('idle');
+  });
+
+  it('turn_duration marks the end of a turn', () => {
+    const s = run([user(0, 'go'), JSON.stringify({ type: 'system', subtype: 'turn_duration', durationMs: 100, timestamp: ts(4), isSidechain: false })]);
+    expect(s.phase).toBe('idle');
+  });
+
+  it('titles: custom > agent name > ai title', () => {
+    const s = run([JSON.stringify({ type: 'ai-title', aiTitle: 'AI', sessionId: 'S' })]);
+    expect(s.title).toBe('AI');
+    applyRawLine(s, JSON.stringify({ type: 'agent-name', agentName: 'roads', sessionId: 'S' }), T0);
+    expect(s.title).toBe('roads');
+    applyRawLine(s, JSON.stringify({ type: 'custom-title', customTitle: 'Mine', sessionId: 'S' }), T0);
+    expect(s.title).toBe('Mine');
+  });
+
+  it('skips the huge bookkeeping lines without parsing them, ignores broken lines', () => {
+    expect(lineMatters('{"type":"api-request-blob","sessionId":"x"}')).toBe(false);
+    expect(lineMatters('{"type":"data-flow-records","v":1}')).toBe(false);
+    expect(lineMatters('{"type":"ai-title","aiTitle":"x"}')).toBe(true);
+    expect(lineMatters('{"parentUuid":"x","type":"user"}')).toBe(true);
+    const s = newSession('S');
+    expect(applyRawLine(s, '{"parentUuid":"x", broken', T0)).toBe(false);
+  });
+});
+
+describe('hook events', () => {
+  it('a permission notification puts the session on the waiting list until the tool result arrives', () => {
+    const s = run([user(0, 'go'), asst(1, [toolUse('Bash')], 'tool_use')]);
+    applyHookEvent(s, { ts: T0 + 2000, event: 'Notification', session_id: 'S', notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' });
+    expect(deriveStatus(s, T0 + 60 * 60_000)).toBe('you'); // never stalled while it waits for you
+    expect(ticketFor(s)!.kind).toBe('permission');
+    applyRawLine(s, user(30, toolResult), T0);
+    expect(deriveStatus(s, T0 + 31_000)).toBe('working');
+    expect(ticketFor(s)).toBeNull();
+  });
+
+  it('an idle notification is not a permission ticket', () => {
+    const s = run([user(0, 'go'), asst(1, [text('Done.')], 'end_turn')]);
+    applyHookEvent(s, { ts: T0 + 60_000, event: 'Notification', session_id: 'S', notification_type: 'idle_prompt', message: 'Claude is waiting for your input' });
+    expect(ticketFor(s)).toBeNull();
+  });
+
+  it('events older than the newest transcript line do not override it (start-up ordering)', () => {
+    const s = run([user(0, 'go'), asst(1, [toolUse('Bash')], 'tool_use'), user(30, toolResult)]);
+    applyHookEvent(s, { ts: T0 + 2000, event: 'Notification', session_id: 'S', notification_type: 'permission_prompt', message: 'perm' });
+    expect(s.permission).toBeNull();
+    applyHookEvent(s, { ts: T0 + 2000, event: 'Stop', session_id: 'S' });
+    expect(s.phase).toBe('working');
+  });
+
+  it('SessionEnd ends it; a later line (resume) brings it back', () => {
+    const s = run([user(0, 'go'), asst(1, [text('Done.')], 'end_turn')]);
+    applyHookEvent(s, { ts: T0 + 5000, event: 'SessionEnd', session_id: 'S', reason: 'prompt_input_exit' });
+    expect(deriveStatus(s, T0 + 6000)).toBe('ended');
+    applyRawLine(s, user(10, 'again'), T0);
+    expect(deriveStatus(s, T0 + 11_000)).toBe('working');
+  });
+
+  it('UserPromptSubmit starts work before the transcript line lands', () => {
+    const s = run([user(0, 'go'), asst(1, [text('Done.')], 'end_turn')]);
+    applyHookEvent(s, { ts: T0 + 5000, event: 'UserPromptSubmit', session_id: 'S' });
+    expect(s.phase).toBe('working');
+  });
+});
+
+describe('endsInQuestion', () => {
+  const yes = [
+    'Which overhang do you want?',
+    'All done. Should I commit it?',
+    'Here is the plan.\n\nWant me to start on step 2?\n',
+    'I can do either:\n\nWhich do you want:\n1. Keep the combo\n2. Add a sweeper',
+    'Pick one:\n  a. Two lifegain cards\n  b. A fourth sweeper',
+    'Two ways to go.\n\n**Which one?**',
+    'Is this the right file (`src/x.ts`)?',
+    'Let me know which you prefer.',
+  ];
+  const no = [
+    'Done. Three files changed and the tests pass.',
+    'Why did it fail? Because the path was wrong. Fixed it, tests pass.\n\nCommitted as abc123.\nPushed to main.\nAll green.\nNothing left to do.',
+    'The steps were:\n1. read the file\n2. fix it',
+    '',
+  ];
+  for (const t of yes) it(`yes: ${JSON.stringify(t).slice(0, 50)}`, () => expect(endsInQuestion(t)).toBe(true));
+  for (const t of no) it(`no: ${JSON.stringify(t).slice(0, 50)}`, () => expect(endsInQuestion(t)).toBe(false));
+
+  it('questionLine picks the question, not the options', () => {
+    expect(questionLine('Intro.\nWhich do you want?\n1. a\n2. b')).toBe('Which do you want?');
+    expect(questionLine('Pick one:\n  a. x\n  b. y')).toBe('Pick one:');
+  });
+});

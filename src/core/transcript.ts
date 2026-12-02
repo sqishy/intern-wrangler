@@ -1,0 +1,297 @@
+// Pure derivation of a session's state from Claude Code transcript lines and fleet hook events.
+// No Electron, no fs: a Rust backend can port this one-to-one. Formats are documented in docs/NOTES.md.
+
+export type Phase = 'working' | 'idle';
+export type Status = 'working' | 'you' | 'finished' | 'stalled' | 'ended';
+export type TicketKind = 'decision' | 'permission';
+
+export interface SessionState {
+  sessionId: string;
+  cwd: string | null;
+  title: string | null; // custom-title > agent-name > ai-title
+  aiTitle: string | null;
+  customTitle: string | null;
+  agentName: string | null;
+  lastActivity: number; // ms epoch of the newest line or event seen
+  lastLineAt: number; // ms epoch of the newest transcript line with a timestamp
+  phase: Phase;
+  phaseSince: number; // when the phase last changed (turn start / turn end)
+  currentTool: string | null; // tool(s) the agent is waiting on, while working
+  lastAssistantText: string | null; // text of the newest assistant message that had text
+  lastPrompt: string | null; // newest real prompt from the user
+  endedInQuestion: boolean; // the last finished turn ended with a question to the user
+  interrupted: boolean; // the last turn was stopped by the user (Esc)
+  permission: { since: number; message: string } | null; // from a Notification hook
+  ended: boolean; // SessionEnd hook seen, and no transcript line since
+  endedAt: number;
+}
+
+export function newSession(sessionId: string): SessionState {
+  return {
+    sessionId, cwd: null, title: null, aiTitle: null, customTitle: null, agentName: null,
+    lastActivity: 0, lastLineAt: 0, phase: 'idle', phaseSince: 0, currentTool: null, lastAssistantText: null,
+    lastPrompt: null, endedInQuestion: false, interrupted: false, permission: null, ended: false, endedAt: 0,
+  };
+}
+
+// Line types that never change the state. They can be skipped before JSON.parse: these lines all start
+// with {"type":"<name>" and some are megabytes long (api-request-blob, data-flow-records).
+const SKIP_TYPES = new Set([
+  'api-request', 'api-request-blob', 'api-request-shape', 'data-flow-records', 'file-history-snapshot',
+  'file-history-delta', 'mode', 'permission-mode', 'session-owner', 'atis-latch', 'tools-used',
+  'artifact-autoreact-ledger', 'bridge-session', 'derived-from', 'queue-operation',
+]);
+
+/** Cheap pre-check on a raw line: false when the line can be skipped without parsing. */
+export function lineMatters(raw: string): boolean {
+  if (!raw.startsWith('{"type":"')) return true;
+  const end = raw.indexOf('"', 9);
+  if (end < 0) return true;
+  return !SKIP_TYPES.has(raw.slice(9, end));
+}
+
+function parseTime(ts: unknown): number {
+  if (typeof ts !== 'string') return 0;
+  const t = Date.parse(ts);
+  return Number.isFinite(t) ? t : 0;
+}
+
+function refreshTitle(s: SessionState): void {
+  s.title = s.customTitle ?? s.agentName ?? s.aiTitle;
+}
+
+function textOf(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .filter((b) => b && typeof b === 'object' && (b as { type?: string }).type === 'text')
+    .map((b) => (b as { text?: string }).text ?? '')
+    .join('\n');
+}
+
+function setPhase(s: SessionState, phase: Phase, at: number): void {
+  if (s.phase !== phase) {
+    s.phase = phase;
+    s.phaseSince = at;
+  }
+}
+
+// Text the harness injects as a "user" line that is not the user typing.
+const NOT_A_PROMPT = /^\s*(<task-notification>|<local-command|<command-name>|<system-reminder>|Another Claude session sent a message|Caveat:)/;
+const INTERRUPTED = /^\[Request interrupted by user/;
+
+/**
+ * Apply one parsed transcript line. `now` is used only when the line has no timestamp of its own
+ * (title lines etc.), so pass the file's mtime or the time it was read.
+ */
+export function applyLine(s: SessionState, o: Record<string, unknown>, now: number): void {
+  const type = o.type as string | undefined;
+  if (o.isSidechain === true) return; // subagent traffic inside a main transcript
+  const stamped = parseTime(o.timestamp);
+  const at = stamped || now;
+  if (stamped) s.lastLineAt = Math.max(s.lastLineAt, stamped);
+  if (s.ended && (type === 'user' || type === 'assistant') && at > s.endedAt) s.ended = false; // resumed
+  if (typeof o.cwd === 'string' && o.cwd) s.cwd = o.cwd;
+
+  switch (type) {
+    case 'ai-title': s.aiTitle = (o.aiTitle as string) ?? s.aiTitle; refreshTitle(s); return;
+    case 'custom-title': s.customTitle = (o.customTitle as string) ?? s.customTitle; refreshTitle(s); return;
+    case 'agent-name': s.agentName = (o.agentName as string) ?? s.agentName; refreshTitle(s); return;
+    case 'last-prompt': return; // a copy of the prompt; the user line itself carries the time
+    case 'system': {
+      s.lastActivity = Math.max(s.lastActivity, at);
+      // turn_duration is written when a turn ends.
+      if (o.subtype === 'turn_duration') { setPhase(s, 'idle', at); s.currentTool = null; }
+      return;
+    }
+    case 'attachment':
+      s.lastActivity = Math.max(s.lastActivity, at);
+      return;
+    case 'user': {
+      s.lastActivity = Math.max(s.lastActivity, at);
+      if (s.permission && at >= s.permission.since) s.permission = null; // whatever was asked has been answered
+      const msg = o.message as { content?: unknown } | undefined;
+      const content = msg?.content;
+      const isToolResult = Array.isArray(content) && content.some((b) => (b as { type?: string })?.type === 'tool_result');
+      const text = textOf(content);
+      if (INTERRUPTED.test(text)) {
+        setPhase(s, 'idle', at);
+        s.interrupted = true;
+        s.endedInQuestion = false;
+        s.currentTool = null;
+        return;
+      }
+      if (isToolResult) { setPhase(s, 'working', at); return; }
+      if (o.isMeta === true) return; // skill bodies, injected context
+      if (text && !NOT_A_PROMPT.test(text)) s.lastPrompt = text;
+      // Any other user line (a prompt, a task notification, a message from another session) starts a turn.
+      setPhase(s, 'working', at);
+      s.interrupted = false;
+      s.endedInQuestion = false;
+      s.currentTool = null;
+      return;
+    }
+    case 'assistant': {
+      s.lastActivity = Math.max(s.lastActivity, at);
+      if (s.permission && at >= s.permission.since) s.permission = null;
+      const msg = (o.message ?? {}) as { content?: unknown; stop_reason?: string | null; model?: string };
+      const synthetic = msg.model === '<synthetic>' || o.isApiErrorMessage === true;
+      const text = textOf(msg.content).trim();
+      if (text && !synthetic) s.lastAssistantText = text;
+      const tools = Array.isArray(msg.content)
+        ? msg.content.filter((b) => (b as { type?: string })?.type === 'tool_use').map((b) => (b as { name?: string }).name ?? '?')
+        : [];
+      if (msg.stop_reason === 'end_turn' || msg.stop_reason === 'stop_sequence' || msg.stop_reason === 'max_tokens' || synthetic) {
+        setPhase(s, 'idle', at);
+        s.currentTool = null;
+        s.interrupted = false;
+        if (!synthetic) s.endedInQuestion = !!text && endsInQuestion(text);
+      } else {
+        setPhase(s, 'working', at);
+        if (tools.length) s.currentTool = tools.join(', ');
+      }
+      return;
+    }
+    default:
+      return;
+  }
+}
+
+/** Parse a raw line and apply it. Returns false for lines that were skipped or unparseable. */
+export function applyRawLine(s: SessionState, raw: string, now: number): boolean {
+  if (!raw || !lineMatters(raw)) return false;
+  let o: unknown;
+  try { o = JSON.parse(raw); } catch { return false; }
+  if (!o || typeof o !== 'object') return false;
+  applyLine(s, o as Record<string, unknown>, now);
+  return true;
+}
+
+// ---- hook events (~/.claude/fleet/events.jsonl, written by hooks/fleet-hook.mjs) ----
+
+export interface HookEvent {
+  ts: number; // ms epoch, stamped by the hook script
+  event: string; // hook_event_name
+  session_id: string;
+  cwd?: string;
+  transcript_path?: string;
+  notification_type?: string;
+  message?: string;
+  source?: string;
+  reason?: string;
+}
+
+export function applyHookEvent(s: SessionState, e: HookEvent): void {
+  s.lastActivity = Math.max(s.lastActivity, e.ts);
+  if (e.cwd && !s.cwd) s.cwd = e.cwd;
+  // Events and transcript lines are read from two files, so they can arrive out of order (always at start-up).
+  // A transcript line newer than the event already says what happened after it.
+  if (e.event !== 'SessionEnd' && e.event !== 'SessionStart' && e.ts < s.lastLineAt) return;
+  switch (e.event) {
+    case 'SessionStart':
+      s.ended = false;
+      return;
+    case 'UserPromptSubmit':
+      s.permission = null;
+      s.ended = false;
+      setPhase(s, 'working', e.ts);
+      return;
+    case 'Notification': {
+      const isPermission = e.notification_type === 'permission_prompt' ||
+        (!e.notification_type && /permission/i.test(e.message ?? ''));
+      if (isPermission) s.permission = { since: e.ts, message: e.message ?? 'Permission needed' };
+      return;
+    }
+    case 'Stop':
+      s.permission = null;
+      setPhase(s, 'idle', e.ts);
+      s.currentTool = null;
+      return;
+    case 'SessionEnd':
+      if (e.ts < s.lastLineAt) return; // lines after the end: it was resumed
+      s.ended = true;
+      s.endedAt = e.ts;
+      s.permission = null;
+      setPhase(s, 'idle', e.ts);
+      return;
+    default:
+      return;
+  }
+}
+
+// ---- derived view ----
+
+export interface StatusOptions { stalledAfterMs: number }
+export const DEFAULT_STATUS_OPTIONS: StatusOptions = { stalledAfterMs: 10 * 60_000 };
+
+export function deriveStatus(s: SessionState, now: number, opt: StatusOptions = DEFAULT_STATUS_OPTIONS): Status {
+  if (s.ended) return 'ended';
+  if (s.permission) return 'you';
+  if (s.phase === 'working') return now - s.lastActivity > opt.stalledAfterMs ? 'stalled' : 'working';
+  return s.endedInQuestion ? 'you' : 'finished';
+}
+
+export interface Ticket {
+  sessionId: string;
+  kind: TicketKind;
+  since: number;
+  title: string; // the question line itself
+  context: string; // the agent's last message (run-up + question)
+}
+
+/** The "Waiting on you" ticket this session implies, if any. */
+export function ticketFor(s: SessionState): Ticket | null {
+  if (s.ended) return null;
+  if (s.permission) {
+    return { sessionId: s.sessionId, kind: 'permission', since: s.permission.since, title: s.permission.message, context: s.lastAssistantText ?? '' };
+  }
+  if (s.phase === 'idle' && s.endedInQuestion && s.lastAssistantText) {
+    return { sessionId: s.sessionId, kind: 'decision', since: s.phaseSince, title: questionLine(s.lastAssistantText), context: s.lastAssistantText };
+  }
+  return null;
+}
+
+// ---- the question heuristic ----
+
+function stripMd(line: string): string {
+  return line.replace(/[*_`>#]+/g, '').replace(/\s+$/, '').trim();
+}
+
+const ASKING = /\b(which|what|should i|shall i|do you want|would you like|want me to|or should|ok to|okay to|can i|may i|is that ok|are you ok|let me know|tell me|your call|pick one|choose)\b/i;
+const OPTION = /^\s*(?:[-*]\s+)?(?:\(?[a-z1-9]\)|[a-z1-9][.)])\s+\S/i;
+
+/**
+ * Heuristic: did this assistant message end by asking the user something?
+ * True when one of the last few lines ends with "?", or the message ends with a list of options
+ * (1. / a. / a)) introduced by a line that reads like a request for a choice.
+ */
+export function endsInQuestion(text: string): boolean {
+  const lines = text.split(/\r?\n/).map(stripMd).filter((l) => l.length > 0);
+  if (lines.length === 0) return false;
+  const tail = lines.slice(-4);
+  if (tail.some((l) => /\?["')\]]*$/.test(l))) return true;
+  // Trailing options list: walk back over option lines, then look at the line that introduces them.
+  let i = lines.length - 1;
+  let options = 0;
+  while (i >= 0 && OPTION.test(lines[i])) { options++; i--; }
+  if (options >= 2 && i >= 0) {
+    const intro = lines[i];
+    if (/\?$/.test(intro) || (/:$/.test(intro) && ASKING.test(intro))) return true;
+  }
+  // A closing line like "Let me know which you want." or "Your call."
+  const last = lines[lines.length - 1];
+  if (/^(let me know|tell me|your call|say (the word|go|which))/i.test(last)) return true;
+  return false;
+}
+
+/** The line that carries the question, for the ticket title. */
+export function questionLine(text: string): string {
+  const lines = text.split(/\r?\n/).map(stripMd).filter((l) => l.length > 0);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (/\?["')\]]*$/.test(lines[i]) && !OPTION.test(lines[i])) return lines[i];
+  }
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!OPTION.test(lines[i])) return lines[i];
+  }
+  return lines[lines.length - 1] ?? '';
+}
