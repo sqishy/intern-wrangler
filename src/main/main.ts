@@ -314,6 +314,23 @@ app.whenReady().then(async () => {
     if (!fs.existsSync(abs)) return 'not found';
     return shell.openPath(abs); // '' when it opened
   });
+  // The markdown viewer: read a file, and watch the one on screen (polling: editors often replace the file, which loses fs.watch).
+  ipcMain.handle('md:read', async (_e, abs: string) => {
+    try {
+      const st = fs.statSync(abs);
+      if (st.size > 8 * 1024 * 1024) return { ok: false, text: '', error: 'larger than 8 MB' };
+      return { ok: true, text: fs.readFileSync(abs, 'utf8'), error: '' };
+    } catch (e) { return { ok: false, text: '', error: (e as Error).message }; }
+  });
+  let mdWatched: string | null = null;
+  const mdListener = () => { if (mdWatched) win?.webContents.send('md:changed', mdWatched); };
+  ipcMain.on('md:watch', (_e, abs: string | null) => {
+    if (abs === mdWatched) return;
+    if (mdWatched) fs.unwatchFile(mdWatched, mdListener);
+    mdWatched = abs;
+    if (abs) fs.watchFile(abs, { interval: 600 }, mdListener);
+  });
+  ipcMain.handle('path:showInFolder', (_e, abs: string) => { if (!fs.existsSync(abs)) return false; shell.showItemInFolder(abs); return true; });
   ipcMain.handle('url:open', async (_e, url: string) => {
     if (!/^https?:\/\//i.test(url)) return false;
     await shell.openExternal(url);

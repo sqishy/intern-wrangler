@@ -216,3 +216,39 @@ button, input { font-family: inherit; }
 .row-actions { display: flex; margin-top: 4px; }
 .row-resume { padding: 3px 9px; border-radius: 6px; border: 1px solid #4b5059; background: transparent; color: #c9ccd1; font-size: 12px; cursor: pointer; }
 .row-resume:hover { border-color: #8ab4f8; color: #e6e8eb; }
+
+/* Markdown viewer (src/renderer/mdViewer.ts): GitHub-like layout in the IntelliJ dark palette (termTheme.ts). */
+.viewer-tab .doc-icon { font-family: var(--mono); font-size: 10px; font-weight: 700; padding: 0 4px; border-radius: 3px; background: #3574f0; color: #fff; }
+.md-view { flex: 1 1 auto; min-height: 0; overflow-y: auto; background: var(--term-bg, #1e1f22); }
+.md-view[hidden] { display: none; }
+.md-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 8px 14px; background: var(--bar); border-bottom: 1px solid var(--line); }
+.md-path { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--soft); }
+.md-btn { font-size: 12px; padding: 3px 9px; border-radius: 6px; border: 1px solid #343840; background: var(--chip); color: var(--text); cursor: pointer; white-space: nowrap; }
+.md-btn:hover:not([disabled]) { border-color: var(--tab-sel-border); }
+.md-btn[disabled] { opacity: .4; cursor: default; }
+.md-body { max-width: 980px; padding: 20px 32px 60px; color: #dfe1e5; font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
+.md-body h1, .md-body h2 { padding-bottom: .3em; border-bottom: 1px solid var(--line); }
+.md-body h1, .md-body h2, .md-body h3, .md-body h4 { margin: 1.4em 0 .6em; line-height: 1.25; color: #f0f1f3; }
+.md-body h1 { font-size: 1.9em; } .md-body h2 { font-size: 1.45em; } .md-body h3 { font-size: 1.2em; }
+.md-body a { color: #548af7; text-decoration: none; cursor: pointer; } .md-body a:hover { text-decoration: underline; }
+.md-body code { font-family: 'JetBrains Mono', Consolas, monospace; font-size: .86em; padding: .15em .4em; border-radius: 4px; background: #2b2d30; }
+.md-body pre.hljs { padding: 12px 14px; border-radius: 6px; background: #2b2d30; overflow-x: auto; line-height: 1.45; }
+.md-body pre code { padding: 0; background: none; font-size: 13px; }
+.md-body blockquote { margin: 0 0 1em; padding: 0 1em; color: #9da0a8; border-left: 3px solid #43454a; }
+.md-body table { border-collapse: collapse; margin: 0 0 1em; display: block; overflow-x: auto; }
+.md-body th, .md-body td { padding: 6px 12px; border: 1px solid #393b40; }
+.md-body th { background: #2b2d30; } .md-body tr:nth-child(2n) td { background: #232427; }
+.md-body img { max-width: 100%; }
+.md-body hr { border: 0; border-top: 1px solid var(--line); margin: 1.5em 0; }
+.md-body li.task-item { list-style: none; } .md-body li.task-item input { margin: 0 .4em 0 -1.3em; }
+.md-error { color: #ef6b5f; }
+/* highlight.js in IntelliJ Dark colours */
+.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-built_in { color: #cf8e6d; }
+.hljs-string, .hljs-regexp, .hljs-addition { color: #6aab73; }
+.hljs-number, .hljs-symbol { color: #2aacb8; }
+.hljs-comment, .hljs-quote { color: #7a7e85; font-style: italic; }
+.hljs-title, .hljs-title.function_, .hljs-section { color: #56a8f5; }
+.hljs-attr, .hljs-attribute, .hljs-property, .hljs-variable { color: #c77dbb; }
+.hljs-type, .hljs-title.class_ { color: #bcbec4; font-weight: 600; }
+.hljs-meta, .hljs-tag { color: #b3ae60; } .hljs-name { color: #d5b778; }
+.hljs-deletion { color: #f75464; } .hljs-emphasis { font-style: italic; } .hljs-strong { font-weight: 700; }

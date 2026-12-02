@@ -7,6 +7,8 @@ export interface LinkApi {
   resolvePaths(cwd: string | null, targets: string[]): Promise<({ abs: string; dir: boolean } | null)[]>;
   openPath(abs: string): Promise<string>; // '' = opened, else why not
   openUrl(url: string): Promise<boolean>;
+  /** Opens a .md file in the app's viewer (a plain click); Ctrl+click still goes to the default program. */
+  openMarkdown?(abs: string): void;
 }
 
 const cache = new Map<string, { at: number; r: { abs: string; dir: boolean } | null }>();
@@ -23,8 +25,9 @@ async function resolveAll(api: LinkApi, cwd: string | null, targets: string[]): 
   return targets.map((t) => cache.get(key(t))?.r ?? null);
 }
 
-async function open(api: LinkApi, l: { kind: FoundLink['kind']; target: string }, abs: string | null, say: (msg: string) => void): Promise<void> {
+async function open(api: LinkApi, l: { kind: FoundLink['kind']; target: string }, abs: string | null, say: (msg: string) => void, ev?: MouseEvent): Promise<void> {
   if (l.kind === 'url') { await api.openUrl(l.target); return; }
+  if (abs && api.openMarkdown && !ev?.ctrlKey && /\.(md|markdown|mdown)$/i.test(abs)) { api.openMarkdown(abs); return; }
   const why = abs ? await api.openPath(abs) : 'not found';
   if (why) say(`Could not open ${l.target}: ${why}.`);
 }
@@ -126,7 +129,7 @@ export function linksForRow(term: Terminal, api: LinkApi, cwd: () => string | nu
         decorations: { pointerCursor: true, underline: true },
         activate: (ev: MouseEvent) => {
           if (ev.button !== 0 || term.hasSelection()) return; // a drag selects text; only a plain click opens
-          void open(api, f.l, r?.abs ?? null, say);
+          void open(api, f.l, r?.abs ?? null, say, ev);
         },
       };
     });
@@ -145,11 +148,11 @@ export function linkifyText(text: string, api: LinkApi, cwd: string | null, say:
     a.className = 'plink';
     a.href = '#';
     a.textContent = text.slice(l.start, l.end);
-    a.title = l.kind === 'url' ? 'Open in the browser' : 'Open with its default program';
+    a.title = l.kind === 'url' ? 'Open in the browser' : /\.(md|markdown|mdown)$/i.test(l.target) ? 'Open in the viewer (Ctrl+click: default program)' : 'Open with its default program';
     a.onclick = (e) => {
       e.preventDefault();
       if (l.kind === 'url') { void api.openUrl(l.target); return; }
-      void resolveAll(api, cwd, [l.target]).then(([r]) => open(api, l, r?.abs ?? null, say));
+      void resolveAll(api, cwd, [l.target]).then(([r]) => open(api, l, r?.abs ?? null, say, e));
     };
     out.push(a);
     at = l.end;

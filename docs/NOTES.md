@@ -470,3 +470,19 @@ and the most recently active of them are kept). Checked on his machine (read-onl
   rename box opens with the suggestion selected: Enter takes it, Esc keeps the old name. Live: "Rename tool test" got "Fleet rename
   tool test" in about 10 s.
 - A session with no transcript yet (no first message) cannot be auto-named; the Sent list says so.
+
+## Markdown viewer (checked live 2026-12-02, hidden test window, scratch/mdtest)
+
+- A plain click on a `.md` / `.markdown` link (terminal or question pane or Messages tab) opens it in the viewer tab; Ctrl+click opens
+  the default program as before. One viewer tab, first in the tab strip, with an "M↓" badge; not a session, not in Status; × closes it.
+- `src/renderer/mdViewer.ts`: markdown-it (`html: false`, so raw HTML in a file shows as text; linkify), a small task-list rule
+  (`- [ ]` / `- [x]` → disabled checkboxes), highlight.js core with ~15 languages in IntelliJ Dark colours, DOMPurify over the output.
+  Checked: `<script>`, `onerror=` and `javascript:` links in a file render as plain text; no element with an `on*` attribute.
+- Links: `#x` scrolls to the heading (headings get GitHub-style ids); http(s) → browser; `.md` (relative to the file's folder, with an
+  optional `#anchor`) → the viewer, with ← / → history; other files → default program; other schemes ignored. Relative images become
+  `file:///` URLs (the page's CSP now allows `img-src file:`).
+- Live reload: the main process watches the shown file with `fs.watchFile` (600 ms polling; editors that replace the file break
+  `fs.watch`) and the viewer reloads keeping its scroll (checked: appended a line at scrollTop 600; it stayed at 600 with the line in).
+- Header: the path, ← →, "Open in default program", "Show in Explorer" (`shell.showItemInFolder`).
+- Dev hooks: `__dev.openMd(path)`, `__dev.mdHtml()`, `__dev.clickLink(tab, row, text, ctrl)` (plain click on a terminal .md link
+  opened the viewer, checked).

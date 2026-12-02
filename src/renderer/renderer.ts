@@ -2,6 +2,7 @@
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebglAddon } from '@xterm/addon-webgl';
+import { MdViewer, type ViewerApi } from './mdViewer';
 import { linkifyText, linksForRow, readingsForRow, registerTerminalLinks, type LinkApi } from './termLinks';
 import { TERMINAL_OPTIONS, TERMINAL_THEME, loadTerminalFont } from './termTheme';
 import type { Snapshot, SessionView } from '../core/fleetWatcher';
@@ -13,7 +14,7 @@ import { shortName } from '../core/shortName';
 import { inputBoxEmpty, keysForItem, parseMenu } from '../core/promptMenu';
 
 interface HostedTab { id: string; sessionId: string; cwd: string; pid: number; alive: boolean; exitCode: number | null; cols: number; rows: number; started?: number }
-interface IdeApi extends LinkApi {
+interface IdeApi extends LinkApi, ViewerApi {
   defaults(): Promise<{ cwd: string; renderer: string }>;
   pickFolder(): Promise<string | null>;
   fleet(): Promise<Snapshot | null>;
@@ -46,6 +47,20 @@ interface IdeApi extends LinkApi {
 }
 declare global { interface Window { ide: IdeApi; __dev: unknown } }
 const ide = window.ide;
+// The markdown viewer (one tab, not a session) and the link API that sends .md clicks to it.
+let viewer: MdViewer | null = null;
+function openMarkdown(abs: string): void {
+  if (!viewer) {
+    viewer = new MdViewer(ide, (m) => logSent(m));
+    viewer.onChange = () => render();
+    document.querySelector('.terminal')!.append(viewer.el);
+  }
+  viewer.open(abs);
+  select({ kind: 'viewer' });
+}
+const links: LinkApi = {
+  resolvePaths: (cwd, t) => ide.resolvePaths(cwd, t), openPath: (a) => ide.openPath(a), openUrl: (u) => ide.openUrl(u), openMarkdown,
+};
 
 const STATES: Record<string, { label: string; color: string }> = {
   you: { label: 'Waiting on you', color: '#f5a04a' },
@@ -67,7 +82,7 @@ const KIND_LABEL: Record<string, string> = { decision: 'Decision', permission: '
 interface Tab { id: string; sessionId: string; cwd: string; started: number; alive: boolean; term: Terminal; fit: FitAddon; pane: HTMLDivElement; renderer: 'webgl' | 'dom'; gl: WebglAddon | null; glFailed: boolean }
 const tabs = new Map<string, Tab>();
 let snap: Snapshot = { at: Date.now(), sessions: [], tickets: [], limits: [], chains: [], resources: [], names: [], messages: [], order: null };
-let selected: { kind: 'tab'; id: string } | { kind: 'external'; sessionId: string } | null = null;
+let selected: { kind: 'tab'; id: string } | { kind: 'external'; sessionId: string } | { kind: 'viewer' } | null = null;
 let openTicket: string | null = null; // sessionId of the ticket shown in the question pane
 let defaults = { cwd: '', renderer: 'webgl' };
 
@@ -140,7 +155,7 @@ function createTerminal(tab: HostedTab, size: { cols: number; rows: number }): T
   const fit = new FitAddon();
   term.loadAddon(fit);
   term.open(pane);
-  registerTerminalLinks(term, ide, () => tab.cwd, logSent);
+  registerTerminalLinks(term, links, () => tab.cwd, logSent);
   // The WebGL renderer is attached only while the tab is on screen (setGl): Chromium allows about 16 live WebGL contexts
   // per page, so one per tab would run out with many tabs. Hidden tabs keep their buffer and render with the DOM renderer.
   const renderer: 'webgl' | 'dom' = 'dom';
@@ -785,18 +800,30 @@ function render(): void {
     b.oncontextmenu = (e) => { e.preventDefault(); showMenu(e.clientX, e.clientY, [['Rename', () => startRename(t.sessionId, 'tab', name)], ['Auto-name', () => autoName(t.sessionId, 'tab', name)], ['Tags…', () => editTags(t.sessionId, name, e.clientX, e.clientY)]]); };
     return b;
   }));
+  if (renaming?.where !== 'tab' && viewer?.path) {
+    const vsel = selected?.kind === 'viewer';
+    const vx = h('button', { type: 'button', class: 'x', 'aria-label': 'Close the viewer', title: 'Close the viewer' }, '×');
+    vx.onclick = (e) => { e.stopPropagation(); viewer!.close(); if (selected?.kind === 'viewer') { const first = tabsInOrder[0]; selected = first ? { kind: 'tab', id: first.id } : null; } render(); };
+    const vb = h('button', { type: 'button', role: 'tab', class: 'tab viewer-tab' + (vsel ? ' sel' : ''), 'aria-selected': String(vsel), title: viewer.path, 'data-viewer': '1' },
+      h('span', { class: 'doc-icon', 'aria-hidden': 'true' }, 'M↓'), h('span', { class: 'tab-name' }, viewer.title), vx);
+    vb.onclick = () => select({ kind: 'viewer' });
+    strip.prepend(vb);
+  }
   stripAfterRender(strip);
 
   // terminal area: hosted terminal or read-only view
   const ro = $('readonly');
+  if (viewer) viewer.el.hidden = selected?.kind !== 'viewer';
+  $('term-host').hidden = selected?.kind === 'viewer';
   for (const t of tabs.values()) {
     t.pane.hidden = !(selected?.kind === 'tab' && selected.id === t.id);
     setGl(t, !t.pane.hidden);
   }
   const sel = selected;
-  const cur = sel?.kind === 'tab' ? all.find((r) => r.hosted?.id === sel.id) : sel ? all.find((r) => r.key === sel.sessionId) : undefined;
+  const cur = sel?.kind === 'tab' ? all.find((r) => r.hosted?.id === sel.id) : sel?.kind === 'external' ? all.find((r) => r.key === sel.sessionId) : undefined;
   const bar = $('cur-bar');
-  if (cur) {
+  if (sel?.kind === 'viewer') bar.replaceChildren(h('span', { class: 'muted' }, 'Markdown viewer: .md links open here (Ctrl+click opens the default program). It reloads when the file changes.'));
+  else if (cur) {
     const st = STATES[cur.status];
     const lab = h('strong', {}, st.label); lab.style.color = st.color;
     bar.replaceChildren(h('span', { style: 'display:flex;align-items:center;gap:6px' }, dot(st.color), lab),
@@ -901,7 +928,7 @@ function renderQuestion(t: Ticket | null, now: number): void {
   const thread = h('div', { class: 'q-thread' }, ...steps.map((st, i) => {
     const last = i === steps.length - 1 && st.k === 'agent';
     const text = st.k === 'tool' ? '● ' + st.t : st.k === 'you' ? '> ' + st.t : st.t;
-    return h('div', { class: last ? 'q-ask' : `q-step ${st.k}` }, ...linkifyText(text, ide, cwdOfTicket, logSent));
+    return h('div', { class: last ? 'q-ask' : `q-step ${st.k}` }, ...linkifyText(text, links, cwdOfTicket, logSent));
   }));
   const form = h('form', { class: 'q-form' }) as HTMLFormElement;
 
@@ -1206,7 +1233,7 @@ function renderMessages(now: number): void {
         nameEl(m.from), h('span', { class: 'm-arrow' }, '→'), nameEl(m.to), chipEl,
         h('span', { class: 'm-first' }, first)),
       m.flags.length ? h('div', { class: 'm-flags' }, ...m.flags.map((f) => h('span', { class: 'm-flag' }, f)), msgActions(m)) : null,
-      open ? h('div', { class: 'm-body' }, ...linkifyText(m.body, ide, null, logSent)) : null);
+      open ? h('div', { class: 'm-body' }, ...linkifyText(m.body, links, null, logSent)) : null);
     const toggle = () => { if (open) msgOpen.delete(m.key); else msgOpen.add(m.key); msgsSig = ''; render(); };
     row.onclick = (e) => { if (!(e.target as HTMLElement).closest('a, button')) toggle(); };
     row.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } };
@@ -1394,7 +1421,17 @@ window.__dev = {
     return out.join('\n');
   },
   focus: (id: string) => tabs.get(id)?.term.focus(),
+  openMd: (abs: string) => openMarkdown(abs),
+  mdHtml: () => viewer?.el.querySelector('.md-body')?.innerHTML ?? null,
   readings: (id: string, y: number) => { const t = tabs.get(id); return t ? readingsForRow(t.term, y).map((r) => r.text) : null; },
+  /** Click the link on buffer row y whose text includes `text` (as a plain or Ctrl click). */
+  clickLink: async (id: string, y: number, text: string, ctrl = false) => {
+    const t = tabs.get(id); if (!t) return 'no tab';
+    const ls = await new Promise<import('@xterm/xterm').ILink[] | undefined>((r) => linksForRow(t.term, links, () => t.cwd, logSent, y, r));
+    const l = ls?.find((x) => x.text.includes(text)); if (!l) return 'no link';
+    l.activate(new MouseEvent('click', { button: 0, ctrlKey: ctrl }), l.text);
+    return 'clicked';
+  },
   /** Links on every row of a tab's buffer that has any: [{row, text, range}] */
   links: async (id: string) => {
     const t = tabs.get(id); if (!t) return null;
