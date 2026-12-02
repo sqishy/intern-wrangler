@@ -9,6 +9,10 @@ Two top-level tabs.
 - Status states: Working, Waiting on you, Waiting on something else, Blocked, Stalled, Finished.
 - Each Status row shows the context used after the state (user, 2026-12-02): "kitbash" / "Waiting on you (22%)".
   From the latest assistant usage in the transcript ÷ the model's context window; amber from 70%, red from 85%.
+- The header shows account-wide usage (user, 2026-12-02): "Week 80% used · resets Saturday 12pm" and the 5-hour figure.
+  Exact source for both this and context %: the status line's stdin JSON (`context_window`, `rate_limits`). A wrapper
+  script writes it to `~/.claude/fleet/status/<session_id>.json` and passes the JSON on to his `statusline.py` unchanged
+  (installing it changes the global statusLine setting: needs his OK). Transcript usage is the fallback.
 - Waiting on you: tickets (decision / permission / review), longest wait first. Clicking one opens it in the question pane.
 - Question pane: header (session, kind, waited, "show the whole session"), the agent's last steps and the question,
   option buttons, a text box, **Send** (left) and **Close** (right). Send types the message into the session.
