@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  applyHookEvent, applyRawLine, deriveStatus, endsInQuestion, lineMatters, newSession, parseOptions, questionLine, ticketFor,
+  applyHookEvent, applyRawLine, deriveStatus, endsInQuestion, lineMatters, newSession, parseOptions, questionLine, sameEvent, ticketFor,
 } from '../src/core/transcript';
 
 // Lines shaped like real Claude Code 2.1 transcript lines (trimmed to the fields that matter).
@@ -225,5 +225,16 @@ describe('parseOptions', () => {
   it('no list, or a single item: nothing', () => {
     expect(parseOptions('Should I commit it?')).toEqual([]);
     expect(parseOptions('Do it?\n1. yes')).toEqual([]);
+  });
+});
+
+describe('sameEvent', () => {
+  it('a second copy of an event within 2 s is the same event', () => {
+    const a = { ts: 1000, event: 'Stop', session_id: 'S' };
+    expect(sameEvent(a, { ...a, ts: 1004 })).toBe(true);
+    expect(sameEvent(a, { ...a, ts: 4000 })).toBe(false);
+    expect(sameEvent(a, { ...a, ts: 1004, session_id: 'T' })).toBe(false);
+    expect(sameEvent({ ...a, event: 'Notification', notification_type: 'permission_prompt' }, { ...a, event: 'Notification', notification_type: 'idle_prompt', ts: 1001 })).toBe(false);
+    expect(sameEvent(undefined, a)).toBe(false);
   });
 });

@@ -6,7 +6,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { LineTailer } from './tail';
 import {
-  applyHookEvent, applyRawLine, deriveStatus, newSession, ticketFor,
+  applyHookEvent, applyRawLine, deriveStatus, newSession, sameEvent, ticketFor,
   type HookEvent, type SessionState, type Status, type Ticket,
 } from './transcript';
 import { listLocks, listTickets, listWaits, type LockFile, type TicketFile, type WaitFile } from '../fleet/store';
@@ -74,6 +74,7 @@ const HAS_TURN = /"type":"(assistant|user)"/;
 export class FleetWatcher extends EventEmitter {
   private sessions = new Map<string, Tracked>(); // by file path
   private bySessionId = new Map<string, Tracked>();
+  private lastEvent = new Map<string, HookEvent>(); // per session and kind, to drop duplicates
   private pendingEvents: HookEvent[] = []; // events for sessions whose transcript is not tracked yet
   private eventsTailer: LineTailer;
   private dirty = new Set<string>();
@@ -266,6 +267,9 @@ export class FleetWatcher extends EventEmitter {
       try { e = JSON.parse(raw); } catch { continue; }
       if (!e || typeof e.session_id !== 'string' || typeof e.ts !== 'number') continue;
       if (now - e.ts > this.opts.activeWithinMs) continue;
+      const k = `${e.session_id}|${e.event}`;
+      if (sameEvent(this.lastEvent.get(k), e)) continue;
+      this.lastEvent.set(k, e);
       const t = this.bySessionId.get(e.session_id);
       if (t) applyHookEvent(t.state, e);
       else {

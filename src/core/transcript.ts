@@ -371,3 +371,13 @@ export function questionLine(text: string): string {
   }
   return lines[lines.length - 1] ?? '';
 }
+
+/**
+ * Two copies of one hook (a global install plus a per-session one, or a hook listed twice) write the same event twice, a few
+ * milliseconds apart. The second is the same event if it matches the previous one of the same session and kind within 2 s.
+ */
+export function sameEvent(prev: HookEvent | undefined, e: HookEvent): boolean {
+  if (!prev) return false;
+  return prev.session_id === e.session_id && prev.event === e.event && prev.notification_type === e.notification_type &&
+    prev.source === e.source && prev.reason === e.reason && Math.abs(e.ts - prev.ts) < 2000;
+}

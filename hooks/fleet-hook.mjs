@@ -18,6 +18,19 @@ function main(raw) {
   for (const k of KEEP) if (p[k] !== undefined && k !== 'hook_event_name') e[k] = p[k];
   if (typeof p.prompt === 'string') e.prompt = p.prompt.slice(0, 300);
   if (typeof p.last_assistant_message === 'string') e.last_assistant_message = p.last_assistant_message.slice(-4000);
+  // Stop: the background tasks (shells, subagents) still running when the turn ended. Kept short: the app only needs to
+  // know whether any are running (the session host is never restarted while they are).
+  if (Array.isArray(p.background_tasks)) {
+    e.background_tasks = p.background_tasks.slice(0, 20).map((t) => {
+      if (!t || typeof t !== 'object') return typeof t === 'string' ? t.slice(0, 200) : t;
+      const o = {};
+      for (const [k, v] of Object.entries(t).slice(0, 12)) {
+        if (typeof v === 'string') o[k] = v.slice(0, 200);
+        else if (typeof v === 'number' || typeof v === 'boolean') o[k] = v;
+      }
+      return o;
+    });
+  }
   const dir = process.env.AGENT_IDE_FLEET_DIR || join(homedir(), '.claude', 'fleet');
   mkdirSync(dir, { recursive: true });
   // One write per line, under the size where appends stay whole on Windows and POSIX.

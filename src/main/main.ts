@@ -22,32 +22,31 @@ let win: BrowserWindow | null = null;
 let lastSnapshot: Snapshot | null = null;
 const notified = new Set<string>(); // tickets already announced: sessionId + since
 
-/** The user's own status-line command (read-only), split into words, so the tap can run it after saving its snapshot. */
-function userStatusLine(): string[] {
-  try {
-    const s = JSON.parse(fs.readFileSync(path.join(app.getPath('home'), '.claude', 'settings.json'), 'utf8'));
-    const cmd = s?.statusLine?.type === 'command' ? String(s.statusLine.command ?? '') : '';
-    return cmd.match(/"[^"]*"|\S+/g) ?? [];
-  } catch {
-    return [];
-  }
+/** His global settings (read-only). */
+function userSettings(): { statusLine?: { type?: string; command?: string }; hooks?: unknown } {
+  try { return JSON.parse(fs.readFileSync(path.join(app.getPath('home'), '.claude', 'settings.json'), 'utf8')); } catch { return {}; }
 }
 
-// Settings passed to hosted sessions with --settings (per process; nothing global is touched): the fleet hooks, and the
-// status line wrapped in the tap so the app gets exact context and usage figures while the status line looks the same.
+// Settings passed to hosted sessions with --settings (per process). The fleet hooks and the status-line tap are installed
+// globally now (2026-12-02); adding them here too would make every event fire twice, so each is added only when his
+// global settings do not already have it (a machine without the global install still gets them per tab).
 function writeHookSettings(): string {
   const fwd = (p: string) => p.replace(/\\/g, '/');
   const hook = fwd(path.join(ROOT, 'hooks', 'fleet-hook.mjs'));
   const tap = fwd(path.join(ROOT, 'hooks', 'statusline_tap.py'));
+  const user = userSettings();
+  const globalHooks = JSON.stringify(user.hooks ?? {}).includes('fleet-hook.mjs');
+  const userLine = user.statusLine?.type === 'command' ? String(user.statusLine.command ?? '') : '';
+  const globalTap = userLine.includes('statusline_tap.py');
   // async: logging must never hold a session up.
   const entry = [{ hooks: [{ type: 'command', command: `node "${hook}"`, async: true, timeout: 10 }] }];
-  const downstream = userStatusLine().join(' ');
-  const settings = {
+  const settings: Record<string, unknown> = {
     // The fleet tools may be used without a prompt (they only touch ~/.claude/fleet).
     permissions: { allow: ['mcp__fleet'] },
-    hooks: { SessionStart: entry, UserPromptSubmit: entry, Notification: entry, Stop: entry, SessionEnd: entry },
-    statusLine: { type: 'command', command: `python "${tap}"${downstream ? ' ' + downstream : ''}` },
   };
+  if (!globalHooks) settings.hooks = { SessionStart: entry, UserPromptSubmit: entry, Notification: entry, Stop: entry, SessionEnd: entry };
+  if (!globalTap) settings.statusLine = { type: 'command', command: `python "${tap}"${userLine ? ' ' + userLine : ''}` };
+  console.log(`[settings] per-tab hooks: ${globalHooks ? 'no (global)' : 'yes'}; per-tab status-line tap: ${globalTap ? 'no (global)' : 'yes'}`);
   const file = path.join(app.getPath('userData'), 'fleet-hooks.settings.json');
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(settings, null, 2));

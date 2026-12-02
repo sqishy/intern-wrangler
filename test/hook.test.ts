@@ -52,3 +52,16 @@ describe('fleet-hook.mjs', () => {
     expect(lines().map((l) => l.event)).toEqual(['SessionStart', 'UserPromptSubmit', 'Notification', 'Stop', 'SessionEnd']);
   });
 });
+
+describe('fleet-hook.mjs: Stop background tasks', () => {
+  it('keeps a short form of background_tasks, and never loses the event over odd values', () => {
+    runHook(JSON.stringify({ session_id: 's', hook_event_name: 'Stop', background_tasks: [
+      { id: 'b1', type: 'shell', command: 'x'.repeat(500), nested: { a: 1 }, running: true }, 'plain', 7, null,
+    ] }));
+    const [e] = lines();
+    expect(e.event).toBe('Stop');
+    expect(e.background_tasks).toHaveLength(4);
+    expect(e.background_tasks[0]).toEqual({ id: 'b1', type: 'shell', command: 'x'.repeat(200), running: true });
+    expect(e.background_tasks.slice(1)).toEqual(['plain', 7, null]);
+  });
+});
