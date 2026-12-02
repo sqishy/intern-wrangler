@@ -539,3 +539,21 @@ and the most recently active of them are kept). Checked on his machine (read-onl
   that failed) as `~/.claude/fleet/ignored/<key>.json`; the watcher marks the feed item `ignored`, the "N flagged" badge and "Only
   flagged" leave it out, the row stays with its flags struck through, an "ignored" chip and Undo (deletes the file). Checked: badge
   1 → 0 → 1 with Ignore and Undo.
+
+## Repo task lists in the Queue tab (checked live 2026-12-02)
+
+- `src/core/todoFormat.ts` (pure, `test/todoFormat.test.ts`) reads TODO.md in the format of docs/TODO-FORMAT.md: `## ` areas,
+  `- [ ] Title [doing: X] [waits: Y] [parked] [since: D]` tasks (tags read from the end of the line), details = following lines
+  indented two spaces (a blank line inside details is kept when the next line is indented again; fenced code inside details is fine).
+  Everything else after the first area is a misfit with a reason (ticked task, plain bullet, `###`, prose at column 0, an indented
+  line not under a task, unknown tag, a task before any area); the intro before the first `## ` is free.
+- `src/core/repoTodos.ts`: the git root above each running (non-test, not ended) session's folder, and its TODO.md parsed, cached
+  by mtime; each TODO.md is polled every 1.5 s (`fs.watchFile`) so edits show at once. Snapshot field `repos`.
+- Queue tab, under the session columns: one section per repo ("AGENT-IDE · TODO.md", the link opens it in the viewer, and "N lines
+  don't fit the format" in pink with the first reasons as a tooltip). Areas collapse (remembered). Inside an area: `[doing: X]`
+  tasks first, highlighted, with "▶ X" opening that session (matched by the name shown, its address or Claude Code's title; greyed
+  when no running session has the name), then the rest in file order, `[parked]` greyed at the bottom; `[waits: user]` = amber
+  "waits on you", other waits blue. A click shows the details (links clickable).
+- Live: agent-ide's converted TODO.md showed 4 areas, 8 tasks, 0 misfits; a temporary `[doing: envtest]` showed on top and its link
+  opened the session. cobblemon-adventure-world's TODO.md (not converted yet, another agent's job) showed "785 lines don't fit".
+- Agent rule 8: keep the repo's TODO.md in this format; `[doing: <your name>]` while working on a task; delete it when done.

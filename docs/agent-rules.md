@@ -25,3 +25,7 @@ what you need. Keep to these rules.
    station build"), never the steps inside it (no "read the file", "run tests", "commit"). His words (2026-12-02): "I'd prefer just
    big tasks. full features or builds really". Use the task tools (TaskCreate, TaskUpdate), mark the one you are on `in_progress`,
    and delete each when it is done. His Queue tab shows every session's open tasks, the current one on top.
+8. **Keep the repo's TODO.md in the format of docs/TODO-FORMAT.md** (in agent-ide's repo; the same format in every repo). When you
+   start a task in it, add `[doing: <your name>]` (your messaging name, as `who` shows it) to its line; remove the tag when you stop;
+   delete the whole task when it is done. Areas are `## ` headings, tasks are `- [ ] Title [tags]` lines with details indented two
+   spaces under them; nothing else at column 0. His Queue tab shows each repo's list and counts the lines that break the format.

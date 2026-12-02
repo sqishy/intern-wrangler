@@ -7,6 +7,7 @@ import { linkifyText, linksForRow, readingsForRow, registerTerminalLinks, type L
 import { TERMINAL_OPTIONS, TERMINAL_THEME, loadTerminalFont } from './termTheme';
 import type { Snapshot, SessionView } from '../core/fleetWatcher';
 import type { FeedItem } from '../core/messages';
+import type { RepoTodo } from '../core/repoTodos';
 import type { Ticket } from '../core/transcript';
 import { formatContext, formatReset, type ContextUse, type Level } from '../core/usage';
 import { isRunning } from '../core/transcript';
@@ -85,7 +86,7 @@ const KIND_LABEL: Record<string, string> = { decision: 'Decision', permission: '
 // ---------- state ----------
 interface Tab { id: string; sessionId: string; cwd: string; started: number; alive: boolean; term: Terminal; fit: FitAddon; pane: HTMLDivElement; renderer: 'webgl' | 'dom'; gl: WebglAddon | null; glFailed: boolean }
 const tabs = new Map<string, Tab>();
-let snap: Snapshot = { at: Date.now(), sessions: [], tickets: [], limits: [], chains: [], resources: [], names: [], messages: [], order: null };
+let snap: Snapshot = { at: Date.now(), sessions: [], tickets: [], limits: [], chains: [], resources: [], names: [], messages: [], order: null, repos: [] };
 let selected: { kind: 'tab'; id: string } | { kind: 'external'; sessionId: string } | { kind: 'viewer' } | null = null;
 let openTicket: string | null = null; // sessionId of the ticket shown in the question pane
 let defaults = { cwd: '', renderer: 'webgl' };
@@ -1201,7 +1202,7 @@ function renderWorkQueue(): void {
   box.hidden = view !== 'work-q';
   if (view !== 'work-q') return;
   const running = applyOrder(rows()).filter((r) => r.running && r.view);
-  const sig = JSON.stringify(running.map((r) => [r.key, r.name, r.status, r.view!.tags, r.view!.tasks]));
+  const sig = JSON.stringify([running.map((r) => [r.key, r.name, r.status, r.view!.tags, r.view!.tasks]), snap.repos.map((r) => [r.root, r.mtime]), [...todoOpen], [...collapsedAreas]]);
   if (sig === workSig) return;
   workSig = sig;
   const column = (r: Row): HTMLElement => {
@@ -1235,9 +1236,56 @@ function renderWorkQueue(): void {
     const un = running.filter((r) => !r.view!.tags.length);
     if (un.length) groups.push(h('h3', { class: 'wq-group' }, UNTAGGED), grid(un));
   } else groups.push(grid(running));
+  groups.push(...snap.repos.map((r) => repoSection(r, running)));
   box.replaceChildren(
     h('div', {}, h('h2', {}, 'Queue'), h('p', { class: 'lead' }, "Each running session's open tasks (whole features or builds), the current step on top. Click to open the session.")),
     ...(running.length ? groups : [h('p', { class: 'empty' }, 'No session is running.')]));
+}
+
+// The repos' task lists (TODO.md in the format of docs/TODO-FORMAT.md), one section per repo a running session works in. Areas
+// collapse; [doing: X] tasks first and linked to session X; [waits: user] marked; [parked] greyed at the bottom; details on click.
+const todoOpen = new Set<string>(); // "<root>|<line>" of tasks whose details are shown
+const collapsedAreas = new Set<string>(JSON.parse(localStorage.getItem('collapsedAreas') ?? '[]') as string[]);
+function repoSection(repo: RepoTodo, running: Row[]): HTMLElement {
+  const sec = h('section', { class: 'td-repo', 'aria-label': `${repo.name} TODO.md` });
+  const misfits = repo.todo?.misfits.length ?? 0;
+  const mis = misfits ? h('span', { class: 'td-misfits', title: repo.todo!.misfits.slice(0, 12).map((m) => `line ${m.line}: ${m.why}`).join('\n') }, `${misfits} line${misfits === 1 ? '' : 's'} don't fit the format`) : null;
+  const open = h('button', { type: 'button', class: 'link', title: 'Open TODO.md' }, 'TODO.md');
+  open.onclick = () => openMarkdown(`${repo.root}\\TODO.md`);
+  sec.append(h('h3', { class: 'wq-group td-title' }, `${repo.name} · `, open, mis));
+  if (!repo.todo) { sec.append(h('p', { class: 'wq-empty' }, 'No TODO.md in this repo.')); return sec; }
+  const sessionByName = (n: string) => running.find((r) => r.name === n || r.view?.address === n || r.view?.claudeTitle === n);
+  for (const a of repo.todo.areas) {
+    const key = `${repo.root}|${a.name}`;
+    const closed = collapsedAreas.has(key);
+    const tasks = [...a.tasks.filter((t) => t.doing && !t.parked), ...a.tasks.filter((t) => !t.doing && !t.parked), ...a.tasks.filter((t) => t.parked)];
+    const head = h('button', { type: 'button', class: 'tag-head', 'aria-expanded': String(!closed) },
+      h('span', { class: 'caret', 'aria-hidden': 'true' }, closed ? '▸' : '▾'), h('span', { class: 'tag-name' }, a.name), h('span', { class: 'tag-count' }, String(a.tasks.length)));
+    head.onclick = () => { if (closed) collapsedAreas.delete(key); else collapsedAreas.add(key); localStorage.setItem('collapsedAreas', JSON.stringify([...collapsedAreas])); workSig = ''; render(); };
+    sec.append(head);
+    if (closed) continue;
+    const list = h('div', { class: 'td-list' });
+    for (const t of tasks) {
+      const tkey = `${repo.root}|${t.line}`;
+      const shown = todoOpen.has(tkey);
+      const who = t.doing ? sessionByName(t.doing) : undefined;
+      const doing = t.doing ? h('button', { type: 'button', class: 'td-doing', title: who ? 'Open this session' : 'No running session has this name' }, `▶ ${t.doing}`) : null;
+      if (doing && who) doing.onclick = (e) => { e.stopPropagation(); goToSession(who.key); };
+      if (doing && !who) doing.setAttribute('disabled', '');
+      const row = h('div', { class: 'td-task' + (t.doing ? ' doing' : '') + (t.parked ? ' parked' : ''), role: 'button', tabindex: '0', 'aria-expanded': String(shown) },
+        h('div', { class: 'td-line' }, h('span', { class: 'td-text' }, t.title), doing,
+          t.waits ? h('span', { class: 'td-waits' + (t.waits.toLowerCase() === 'user' ? ' you' : '') }, t.waits.toLowerCase() === 'user' ? 'waits on you' : `waits: ${t.waits}`) : null,
+          t.parked ? h('span', { class: 'td-parked' }, 'parked') : null),
+        shown && t.details ? h('div', { class: 'td-details' }, ...linkifyText(t.details, links, repo.root, logSent)) : null);
+      const toggle = () => { if (shown) todoOpen.delete(tkey); else todoOpen.add(tkey); workSig = ''; render(); };
+      row.onclick = (e) => { if (!(e.target as HTMLElement).closest('a, button')) toggle(); };
+      row.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } };
+      list.append(row);
+    }
+    if (!tasks.length) list.append(h('p', { class: 'wq-empty' }, 'Nothing open.'));
+    sec.append(list);
+  }
+  return sec;
 }
 
 // ---------- Messages tab ----------

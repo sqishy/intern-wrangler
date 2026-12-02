@@ -189,6 +189,24 @@ button, input { font-family: inherit; }
 .wq-sub { display: flex; flex-direction: column; gap: 2px; margin-left: 10px; padding-left: 8px; border-left: 1px solid var(--line); }
 .wq-owner { font-size: 12px; color: var(--soft); padding: 4px 0 2px; }
 .wq-empty { margin: 4px 6px; font-size: 12px; color: var(--muted); }
+.td-repo { display: flex; flex-direction: column; gap: 2px; padding: 12px; border-radius: 10px; background: var(--bar); border: 1px solid var(--line); }
+.td-title { display: flex; align-items: baseline; gap: 6px; margin: 0 0 6px; }
+.td-title .link { font: inherit; font-size: 12px; text-transform: none; letter-spacing: 0; color: var(--blue); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
+.td-misfits { margin-left: auto; font-size: 11px; font-weight: 400; text-transform: none; letter-spacing: 0; color: #e06c9f; }
+.td-list { display: flex; flex-direction: column; gap: 2px; margin: 0 0 6px 16px; }
+.td-task { padding: 5px 8px; border-radius: 6px; cursor: pointer; }
+.td-task:hover { background: var(--sel); }
+.td-task.doing { background: #1f3326; box-shadow: inset 3px 0 0 #4ec98a; }
+.td-task.parked { opacity: .5; }
+.td-line { display: flex; align-items: baseline; gap: 8px; font-size: 13px; color: #d4d7dc; }
+.td-text { flex: 1 1 auto; min-width: 0; }
+.td-doing { font-size: 12px; color: #4ec98a; background: none; border: 0; padding: 0; cursor: pointer; white-space: nowrap; }
+.td-doing:hover:not([disabled]) { text-decoration: underline; }
+.td-doing[disabled] { color: var(--muted); cursor: default; }
+.td-waits { font-size: 11px; padding: 0 7px; border-radius: 999px; border: 1px solid #6aa8f0; color: #6aa8f0; white-space: nowrap; }
+.td-waits.you { border-color: var(--amber); color: var(--amber); }
+.td-parked { font-size: 11px; color: var(--muted); }
+.td-details { margin: 6px 0 2px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.5; color: #bcbec4; cursor: text; }
 .m-only { font-size: 13px; color: var(--muted); }
 .m-list { display: flex; flex-direction: column; gap: 6px; }
 .m-row { padding: 10px 14px; border-radius: 8px; background: var(--bar); border: 1px solid var(--line); cursor: pointer; display: flex; flex-direction: column; gap: 6px; }

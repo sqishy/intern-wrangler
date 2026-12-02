@@ -14,6 +14,7 @@ import { accountForUnknown } from './liveness';
 import { countWorkingSubagents } from './subagents';
 import { readClaudeSessions } from './claudeSessions';
 import { openTasks, type TaskItem } from './tasks';
+import { gitRoot, readRepoTodo, type RepoTodo } from './repoTodos';
 import { buildFeed, type FeedItem, type MsgLog } from './messages';
 import { buildQueue, type Chain, type QSession, type ResourceView } from './queue';
 import { accountLimits, levelFor, parseStatusSnapshot, pickContext, type ContextUse, type Level, type LimitView, type StatusSnapshot } from './usage';
@@ -109,7 +110,9 @@ export interface SessionView {
 export interface NameView { sessionId: string; name: string; pending: boolean }
 export interface Snapshot { at: number; sessions: SessionView[]; tickets: Ticket[]; limits: LimitView[]; chains: Chain[]; resources: ResourceView[]; names: NameView[]; messages: FeedItem[];
   /** His Status order (session ids, top first); null before it was ever written. */
-  order: string[] | null }
+  order: string[] | null;
+  /** The repos running sessions work in, with their TODO.md (docs/TODO-FORMAT.md), in the order first seen. */
+  repos: RepoTodo[] }
 
 interface Tracked { state: SessionState; tailer: LineTailer; slug: string }
 
@@ -184,6 +187,7 @@ export class FleetWatcher extends EventEmitter {
     this.statusWatcher?.close();
     this.stateWatcher?.close();
     this.tasksWatcher?.close();
+    for (const f of this.watchedTodos) fs.unwatchFile(f);
     if (this.timer) clearTimeout(this.timer);
     if (this.subagentTimer) clearTimeout(this.subagentTimer);
     if (this.rescanTimer) clearInterval(this.rescanTimer);
@@ -442,7 +446,7 @@ export class FleetWatcher extends EventEmitter {
     for (const v of sessions) if (q.blocked.has(v.sessionId) && v.status !== 'ended') v.status = 'blocked';
     return { at: now, sessions, tickets, limits: accountLimits(this.statusSnaps.values(), now), chains: q.chains, resources: q.resources,
       names: this.names.map((n) => ({ sessionId: n.session_id, name: n.name, pending: n.claude === 'pending' })),
-      messages: this.feed(sessions), order: this.order };
+      messages: this.feed(sessions), order: this.order, repos: this.repos(sessions) };
   }
 
   /**
@@ -487,12 +491,28 @@ export class FleetWatcher extends EventEmitter {
       .map((m) => (this.ignored.has(m.key) ? { ...m, ignored: true } : m));
   }
 
+  /** Repos of the running sessions (git root of their folder) and their TODO.md; each TODO.md is watched (polled) for changes. */
+  private watchedTodos = new Set<string>();
+  private repos(sessions: SessionView[]): RepoTodo[] {
+    const roots: string[] = [];
+    for (const v of sessions) {
+      if (v.status === 'ended' || !v.cwd) continue;
+      const r = gitRoot(v.cwd);
+      if (r && !roots.includes(r)) roots.push(r);
+    }
+    for (const r of roots) {
+      const f = path.join(r, 'TODO.md');
+      if (!this.watchedTodos.has(f)) { this.watchedTodos.add(f); fs.watchFile(f, { interval: 1500 }, () => this.schedule()); }
+    }
+    return roots.map(readRepoTodo);
+  }
+
   private publish(now: number, force: boolean): void {
     const snap = this.snapshot(now);
     // Skip identical snapshots (ignoring time) so the renderer only redraws on change; a forced publish
     // still goes out so "since" labels and the stalled clock move.
     const key = JSON.stringify(snap.sessions.map((s) => [s.sessionId, s.status, s.subagents, s.address, s.tags, s.tasks, s.liveness, s.lastActivity, s.title, s.currentTool, s.context?.tokens, s.context?.pct])) +
-      JSON.stringify(snap.tickets.map((t) => [t.key, t.kind, t.since])) + JSON.stringify(snap.limits) + JSON.stringify(snap.names) + JSON.stringify(snap.order) + JSON.stringify(snap.messages.map((m) => [m.key, m.status, m.flags.length, !!m.ignored])) +
+      JSON.stringify(snap.tickets.map((t) => [t.key, t.kind, t.since])) + JSON.stringify(snap.limits) + JSON.stringify(snap.names) + JSON.stringify(snap.order) + JSON.stringify(snap.repos.map((r) => [r.root, r.mtime])) + JSON.stringify(snap.messages.map((m) => [m.key, m.status, m.flags.length, !!m.ignored])) +
       JSON.stringify(snap.chains.map((c) => [c.from, c.verdict, c.steps.length])) + JSON.stringify(snap.resources.map((r) => [r.key, r.holderId, r.queue.length, r.stuck]));
     if (!force && key === this.lastSnapshotKey) return;
     const prev = this.lastSnapshotKey;
