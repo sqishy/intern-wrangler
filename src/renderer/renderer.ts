@@ -220,6 +220,12 @@ function closeTab(id: string): void {
   render();
 }
 
+/** Show a session in the terminal area: its tab if it is hosted here, else its read-only view. */
+function showSession(sessionId: string): void {
+  const t = tabBySession(sessionId);
+  select(t ? { kind: 'tab', id: t.id } : { kind: 'external', sessionId });
+}
+
 function select(s: typeof selected): void {
   selected = s;
   revealSel = true;
@@ -616,7 +622,9 @@ function renderWaiting(now: number): void {
         h('span', { class: 'row-label amber' }, KIND_LABEL[t.kind] ?? t.kind),
         h('span', { class: 'row-title' }, t.title),
         talking ? h('span', { class: 'small', style: 'color:#8ab4f8' }, 'draft') : null));
-    b.onclick = () => { openTicket = t.sessionId; render(); };
+    // Like the mock-up: the question opens in the pane and the terminal switches to that session (its tab, scrolled into view,
+    // or the read-only view of a session started outside the app).
+    b.onclick = () => { openTicket = t.sessionId; showSession(t.sessionId); };
     return b;
   }));
   if (!tickets.length) list.append(h('p', { class: 'empty' }, 'Nothing is waiting on you.'));
@@ -1004,7 +1012,7 @@ async function main(): Promise<void> {
   ide.onSnapshot((s) => { snap = s; render(); if (!recent.hidden) renderRecent(); syncNames(); });
   setInterval(syncNames, 3000); // an idle moment can come without a new snapshot (he clears his draft)
   ide.onLog((line) => logSent(line));
-  ide.onOpenTicket((sid) => { openTicket = sid; const t = tabBySession(sid); select(t ? { kind: 'tab', id: t.id } : { kind: 'external', sessionId: sid }); });
+  ide.onOpenTicket((sid) => { openTicket = sid; showSession(sid); });
   const first = await ide.fleet();
   if (first) snap = first;
   render();
