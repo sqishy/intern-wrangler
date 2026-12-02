@@ -9,7 +9,7 @@ import {
   applyHookEvent, applyRawLine, deriveStatus, newSession, sameEvent, ticketFor,
   type HookEvent, type Liveness, type SessionState, type Status, type Ticket,
 } from './transcript';
-import { clearName, writeJson, listLocks, listNames, listTags, listTickets, listWaits, type LockFile, type NameFile, type TicketFile, type WaitFile } from '../fleet/store';
+import { clearName, writeJson, listLocks, listNames, listTags, readOrder, listTickets, listWaits, type LockFile, type NameFile, type TicketFile, type WaitFile } from '../fleet/store';
 import { accountForUnknown } from './liveness';
 import { countWorkingSubagents } from './subagents';
 import { readClaudeSessions } from './claudeSessions';
@@ -26,6 +26,8 @@ export interface WatcherOptions {
   fleetDir: string;
   /** Claude Code's session registry (~/.claude/sessions); absent = not read. */
   claudeSessionsDir?: string;
+  /** The Status order file in fleetDir (test runs use their own so they never reorder his). */
+  orderFile?: string;
   /** Only sessions with activity this recent are tracked. */
   activeWithinMs: number;
   stalledAfterMs: number;
@@ -93,7 +95,9 @@ export interface SessionView {
 
 /** names: the names he set in the app (also for tabs with no transcript yet); pending = not yet applied to Claude Code. */
 export interface NameView { sessionId: string; name: string; pending: boolean }
-export interface Snapshot { at: number; sessions: SessionView[]; tickets: Ticket[]; limits: LimitView[]; chains: Chain[]; resources: ResourceView[]; names: NameView[]; messages: FeedItem[] }
+export interface Snapshot { at: number; sessions: SessionView[]; tickets: Ticket[]; limits: LimitView[]; chains: Chain[]; resources: ResourceView[]; names: NameView[]; messages: FeedItem[];
+  /** His Status order (session ids, top first); null before it was ever written. */
+  order: string[] | null }
 
 interface Tracked { state: SessionState; tailer: LineTailer; slug: string }
 
@@ -125,6 +129,7 @@ export class FleetWatcher extends EventEmitter {
   private waits: WaitFile[] = [];
   private names: NameFile[] = [];
   private tags = new Map<string, string[]>(); // by session id
+  private order: string[] | null = null;
   private lastSnapshotKey = '';
 
   constructor(readonly opts: WatcherOptions = defaultWatcherOptions()) {
@@ -179,7 +184,7 @@ export class FleetWatcher extends EventEmitter {
       fs.mkdirSync(this.opts.fleetDir, { recursive: true });
       this.stateWatcher = fs.watch(this.opts.fleetDir, { recursive: true }, (_ev, name) => {
         const rel = name?.toString() ?? '';
-        if (/^(tickets|locks|waits|names|tags)[\\/][^.].*\.json$/.test(rel)) { this.stateDirty = true; this.schedule(); }
+        if (rel === (this.opts.orderFile ?? 'order.json') || /^(tickets|locks|waits|names|tags)[\\/][^.].*\.json$/.test(rel)) { this.stateDirty = true; this.schedule(); }
       });
     } catch {
       this.stateWatcher = null;
@@ -192,6 +197,7 @@ export class FleetWatcher extends EventEmitter {
     this.waits = listWaits(this.opts.fleetDir);
     this.names = listNames(this.opts.fleetDir);
     this.tags = new Map(listTags(this.opts.fleetDir).map((t) => [t.session_id, t.tags]));
+    this.order = readOrder(this.opts.fleetDir, this.opts.orderFile);
   }
 
   private watchStatus(): void {
@@ -411,7 +417,7 @@ export class FleetWatcher extends EventEmitter {
     for (const v of sessions) if (q.blocked.has(v.sessionId) && v.status !== 'ended') v.status = 'blocked';
     return { at: now, sessions, tickets, limits: accountLimits(this.statusSnaps.values(), now), chains: q.chains, resources: q.resources,
       names: this.names.map((n) => ({ sessionId: n.session_id, name: n.name, pending: n.claude === 'pending' })),
-      messages: this.feed(sessions) };
+      messages: this.feed(sessions), order: this.order };
   }
 
   /**
@@ -448,7 +454,7 @@ export class FleetWatcher extends EventEmitter {
     // Skip identical snapshots (ignoring time) so the renderer only redraws on change; a forced publish
     // still goes out so "since" labels and the stalled clock move.
     const key = JSON.stringify(snap.sessions.map((s) => [s.sessionId, s.status, s.subagents, s.address, s.tags, s.liveness, s.lastActivity, s.title, s.currentTool, s.context?.tokens, s.context?.pct])) +
-      JSON.stringify(snap.tickets.map((t) => [t.key, t.kind, t.since])) + JSON.stringify(snap.limits) + JSON.stringify(snap.names) + JSON.stringify(snap.messages.map((m) => [m.key, m.status, m.flags.length])) +
+      JSON.stringify(snap.tickets.map((t) => [t.key, t.kind, t.since])) + JSON.stringify(snap.limits) + JSON.stringify(snap.names) + JSON.stringify(snap.order) + JSON.stringify(snap.messages.map((m) => [m.key, m.status, m.flags.length])) +
       JSON.stringify(snap.chains.map((c) => [c.from, c.verdict, c.steps.length])) + JSON.stringify(snap.resources.map((r) => [r.key, r.holderId, r.queue.length, r.stuck]));
     if (!force && key === this.lastSnapshotKey) return;
     const prev = this.lastSnapshotKey;

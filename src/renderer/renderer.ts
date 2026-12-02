@@ -41,6 +41,7 @@ interface IdeApi extends LinkApi {
   nameSynced(sessionId: string, name: string): Promise<boolean>;
   postMessage(to: string, text: string): Promise<{ ok: boolean; detail: string }>;
   setTags(sessionId: string, tags: string[]): Promise<string[]>;
+  setOrder(order: string[]): Promise<boolean>;
 }
 declare global { interface Window { ide: IdeApi; __dev: unknown } }
 const ide = window.ide;
@@ -64,7 +65,7 @@ const KIND_LABEL: Record<string, string> = { decision: 'Decision', permission: '
 // ---------- state ----------
 interface Tab { id: string; sessionId: string; cwd: string; started: number; alive: boolean; term: Terminal; fit: FitAddon; pane: HTMLDivElement; renderer: 'webgl' | 'dom'; gl: WebglAddon | null; glFailed: boolean }
 const tabs = new Map<string, Tab>();
-let snap: Snapshot = { at: Date.now(), sessions: [], tickets: [], limits: [], chains: [], resources: [], names: [], messages: [] };
+let snap: Snapshot = { at: Date.now(), sessions: [], tickets: [], limits: [], chains: [], resources: [], names: [], messages: [], order: null };
 let selected: { kind: 'tab'; id: string } | { kind: 'external'; sessionId: string } | null = null;
 let openTicket: string | null = null; // sessionId of the ticket shown in the question pane
 let defaults = { cwd: '', renderer: 'webgl' };
@@ -334,6 +335,91 @@ function stripAfterRender(strip: HTMLElement): void {
   updateStripFade(strip);
 }
 
+// ---------- his Status order ----------
+// The Status column never re-sorts itself: rows keep the order he gives them by drag and drop (or Alt+Up/Down), kept in
+// ~/.claude/fleet/order.json; new sessions go on top; ended ones keep their slot. The tab strip follows the same order. (The waiting
+// list is a queue and keeps its longest-wait-first order.)
+let localOrder: string[] | null = null; // what we last wrote, until the snapshot carries it back
+let dragSid: string | null = null;
+
+function currentOrder(): string[] { return localOrder ?? snap.order ?? []; }
+function saveOrder(order: string[]): void { localOrder = order; void ide.setOrder(order); }
+
+/** Rows in his order; sessions not in it yet go on top (newest first) and are written into it. */
+function applyOrder(list: Row[]): Row[] {
+  if (localOrder && snap.order && JSON.stringify(snap.order) === JSON.stringify(localOrder)) localOrder = null;
+  let order = currentOrder();
+  const known = new Set(order);
+  const fresh = list.filter((r) => !known.has(r.key));
+  if (fresh.length) {
+    // The first time ever (no order yet), keep today's order rather than reversing it.
+    const firstTime = !snap.order && !localOrder;
+    const add = fresh.sort((a, b) => (b.view?.lastActivity ?? b.since) - (a.view?.lastActivity ?? a.since)).map((r) => r.key);
+    order = firstTime ? [...order, ...add] : [...add, ...order];
+    saveOrder(order);
+  }
+  const idx = new Map(order.map((id, i) => [id, i]));
+  return [...list].sort((a, b) => (idx.get(a.key) ?? 0) - (idx.get(b.key) ?? 0));
+}
+
+/** Put `sid` just before or after `target` in the order. */
+function moveInOrder(sid: string, target: string, after: boolean): void {
+  if (sid === target) return;
+  const order = currentOrder().filter((x) => x !== sid);
+  const i = order.indexOf(target);
+  if (i < 0) return;
+  order.splice(after ? i + 1 : i, 0, sid);
+  saveOrder(order);
+}
+
+/** Alt+Up / Alt+Down: swap with the neighbour shown above or below it (in its tag section, when grouped). */
+function moveByKey(sid: string, dir: -1 | 1): void {
+  const el = document.activeElement?.closest<HTMLElement>('#status-list .row');
+  const rowsShown = [...document.querySelectorAll<HTMLElement>('#status-list > .row:not(.ended-row), #status-list > .tag-head')];
+  const i = el ? rowsShown.indexOf(el) : -1;
+  const n = i >= 0 ? rowsShown[i + dir] : undefined;
+  if (!n || !n.classList.contains('row')) return; // the edge of the list or of its section
+  moveInOrder(sid, n.dataset.sid!, dir === 1);
+  render();
+  // Keep the focus on the moved row (the same section if it is in several).
+  const sect = el ? sectionOf(el) : null;
+  const again = [...document.querySelectorAll<HTMLElement>(`#status-list > .row[data-sid="${sid}"]`)].find((r) => sectionOf(r) === sect);
+  again?.focus();
+}
+function sectionOf(row: HTMLElement): string | null {
+  for (let p = row.previousElementSibling; p; p = p.previousElementSibling) if (p.classList.contains('tag-head')) return p.textContent;
+  return null;
+}
+
+function clearDropMarks(): void { for (const x of document.querySelectorAll('.drop-before, .drop-after')) x.classList.remove('drop-before', 'drop-after'); }
+function makeDraggable(el: HTMLElement, sid: string): void {
+  el.addEventListener('dragstart', (e) => {
+    dragSid = sid;
+    el.classList.add('dragging');
+    e.dataTransfer?.setData('text/plain', sid);
+    if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+  });
+  el.addEventListener('dragend', () => { dragSid = null; clearDropMarks(); el.classList.remove('dragging'); render(); });
+  el.addEventListener('dragover', (e) => {
+    if (!dragSid || dragSid === sid) return;
+    e.preventDefault();
+    const r = el.getBoundingClientRect();
+    const after = e.clientY > r.top + r.height / 2;
+    clearDropMarks();
+    el.classList.add(after ? 'drop-after' : 'drop-before');
+  });
+  el.addEventListener('drop', (e) => {
+    e.preventDefault();
+    if (!dragSid || dragSid === sid) return;
+    const after = el.classList.contains('drop-after');
+    const moved = dragSid;
+    dragSid = null;
+    clearDropMarks();
+    moveInOrder(moved, sid, after);
+    render();
+  });
+}
+
 // ---------- tags ----------
 // His tags for sessions (several each, e.g. "minecraft builder"), one file per session in ~/.claude/fleet/tags/. The Status column
 // groups by tag in collapsible sections (a session with two tags shows in both; untagged ones last), and a chip row filters to one tag.
@@ -570,7 +656,7 @@ function renderStatusTail(list: HTMLElement, all: Row[], endedRows: Row[], rowEl
   box.onchange = () => { showEnded = box.checked; localStorage.setItem('showEnded', showEnded ? '1' : '0'); render(); };
   list.append(h('label', { class: 'ended-toggle', for: 'show-ended' }, box, ` Show ended sessions (${endedRows.length})`));
   if (showEnded) {
-    for (const r of endedRows.sort((a, b) => (b.view?.lastActivity ?? 0) - (a.view?.lastActivity ?? 0))) {
+    for (const r of endedRows) {
       const el = rowEl(r, false, ' ended-row');
       el.title = 'Ended';
       el.append(dot('#5f646c'),
@@ -586,7 +672,7 @@ function renderStatusTail(list: HTMLElement, all: Row[], endedRows: Row[], rowEl
 
 function render(): void {
   const now = Date.now();
-  const everything = rows();
+  const everything = applyOrder(rows());
   // Only running sessions are listed (and counted); the rest sit behind "Show ended sessions".
   const all = everything.filter((r) => r.running);
   const endedRows = everything.filter((r) => !r.running);
@@ -623,12 +709,17 @@ function render(): void {
     return b;
   };
   const rowEl = (r: Row, sel: boolean, extra: string): HTMLElement => {
-    const el = h('div', { role: 'button', tabindex: '0', class: 'row' + (sel ? ' sel' : '') + extra, 'aria-pressed': String(sel), 'data-sid': r.key });
+    const el = h('div', { role: 'button', tabindex: '0', class: 'row' + (sel ? ' sel' : '') + extra, 'aria-pressed': String(sel), 'data-sid': r.key,
+      draggable: 'true', title: 'Drag to reorder (or Alt+Up / Alt+Down)' });
+    makeDraggable(el, r.key);
     const open = () => (r.hosted ? select({ kind: 'tab', id: r.hosted.id }) : select({ kind: 'external', sessionId: r.key }));
     el.onclick = open;
     // Renaming is right-click only (his rule, 2026-12-02: no double-click).
     el.oncontextmenu = (e) => { e.preventDefault(); showMenu(e.clientX, e.clientY, [['Rename', () => startRename(r.key, 'row', r.name)], ['Tags…', () => editTags(r.key, r.name, e.clientX, e.clientY)]]); };
-    el.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } };
+    el.onkeydown = (e) => {
+      if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); moveByKey(r.key, e.key === 'ArrowUp' ? -1 : 1); return; }
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
+    };
     return el;
   };
   const rowFor = (r: Row): HTMLElement => {
@@ -656,12 +747,15 @@ function render(): void {
     return el;
   };
   renderTagBar(all);
-  if (renaming?.where !== 'row') list.replaceChildren(...statusGroups(all, rowFor));
-  if (renaming?.where !== 'row') renderStatusTail(list, all, endedRows, rowEl, resumeButton, now);
+  const holdList = renaming?.where === 'row' || dragSid != null;
+  if (!holdList) list.replaceChildren(...statusGroups(all, rowFor));
+  if (!holdList) renderStatusTail(list, all, endedRows, rowEl, resumeButton, now);
 
   // tab strip
   const strip = $('tab-strip');
-  if (renaming?.where !== 'tab') strip.replaceChildren(...[...tabs.values()].map((t) => {
+  const orderIdx = new Map(everything.map((r, i) => [r.key, i]));
+  const tabsInOrder = [...tabs.values()].sort((a, b) => (orderIdx.get(a.sessionId) ?? -1) - (orderIdx.get(b.sessionId) ?? -1));
+  if (renaming?.where !== 'tab') strip.replaceChildren(...tabsInOrder.map((t) => {
     const r = all.find((x) => x.hosted === t);
     const st = STATES[r?.status ?? 'starting'];
     const sel = selected?.kind === 'tab' && selected.id === t.id;

@@ -439,3 +439,15 @@ and the most recently active of them are kept). Checked on his machine (read-onl
   with `tag: "minecraft builder"`, then SendMessage to each `to:` address. An unknown tag answers with the tags in use.
 - MCP server processes are per session and started with the session: a session started before an mcp.js change keeps the old tools
   until it is restarted or resumed.
+
+## Status order (checked live 2026-12-02, hidden test window)
+
+- Rows never re-sort themselves: the order is his, kept in `~/.claude/fleet/order.json` (`{order: [session ids, top first], written}`).
+  Sessions not in it yet go on top (newest first) and are written in at once; the very first time (no file) today's order is kept.
+  Ended sessions keep their slot; the "Show ended" list is in the same order. The tab strip follows it. The waiting list keeps its
+  longest-wait-first order (a queue).
+- Drag a row (HTML5 drag and drop; a blue line above or below the target shows where it lands) or Alt+Up / Alt+Down on a focused row
+  (swaps with the neighbour shown; stops at the edge of its tag section; focus stays on it). While dragging, the list is not redrawn.
+- Tag groups use the same order. Dragging a row into another tag's section only moves it in the order; it does not change its tags
+  (a re-tag on drop would be easy to add: on drop in a section, add that tag; not done, a session can carry several tags).
+- Test runs (`--dev-control`) use `order-dev.json`, so a test never reorders his list. Test sessions are tagged "test".

@@ -10,7 +10,7 @@ import { FleetWatcher, defaultWatcherOptions, type Snapshot } from '../core/flee
 import { PtyHost, type HostedTab } from './ptyHost';
 import { PidChecker } from './procs';
 import { isRunning } from '../core/transcript';
-import { closeDerived, closeTickets, fleetDir, markNameSynced, setName, setTags, pruneTickets, readLock, releaseSession, unlock, writeRoster, type RosterEntry } from '../fleet/store';
+import { closeDerived, closeTickets, fleetDir, markNameSynced, setName, setTags, writeOrder, pruneTickets, readLock, releaseSession, unlock, writeRoster, type RosterEntry } from '../fleet/store';
 import { CpuLog } from './cpuLog';
 import { startDevControl } from './devControl';
 
@@ -237,7 +237,7 @@ app.whenReady().then(async () => {
 
   // Running or not: the claude process of each session (pid from the hooks), checked cheaply; start times now and then.
   const pids = new PidChecker(120_000, () => watcher.rescan());
-  const watcher = new FleetWatcher({ ...defaultWatcherOptions(), stalledAfterMs: Number(flagValue('stalled-min') ?? 10) * 60_000, pidAlive: pids.alive, claudeProcesses: pids.claudeProcesses });
+  const watcher = new FleetWatcher({ ...defaultWatcherOptions(), orderFile: flag('dev-control') ? 'order-dev.json' : 'order.json', stalledAfterMs: Number(flagValue('stalled-min') ?? 10) * 60_000, pidAlive: pids.alive, claudeProcesses: pids.claudeProcesses });
   watcher.on('snapshot', (snap: Snapshot, initial: boolean) => {
     lastSnapshot = snap;
     updateRoster(snap, new Set(ptys.list().filter((t) => t.alive).map((t) => t.sessionId)));
@@ -286,6 +286,7 @@ app.whenReady().then(async () => {
     watcher.rescan();
     return true;
   });
+  ipcMain.handle('order:set', (_e, order: string[]) => { writeOrder(watcher.opts.fleetDir, order, watcher.opts.orderFile); return true; });
   ipcMain.handle('session:tags', (_e, sessionId: string, tags: string[]) => { const t = setTags(watcher.opts.fleetDir, sessionId, tags); watcher.rescan(); return t; });
   ipcMain.handle('session:nameSynced', (_e, sessionId: string, name: string) => { markNameSynced(watcher.opts.fleetDir, sessionId, name); return true; });
   // Clickable paths and URLs (src/renderer/termLinks.ts): resolve a batch of candidates against the session's folder (null = no such

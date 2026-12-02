@@ -277,6 +277,18 @@ export function listTags(dir: string): TagFile[] { return readAll<TagFile>(path.
 /** Does a session carry this tag (case ignored)? */
 export function hasTag(tags: string[] | undefined, tag: string): boolean { return !!tags?.some((t) => t.toLowerCase() === tag.trim().toLowerCase()); }
 
+// ---------- the Status order (his, by drag and drop; the tab strip follows it) ----------
+
+/** order.json: session ids top to bottom. New sessions go on top; ended ones keep their slot. */
+export interface OrderFile { order: string[]; written: number }
+export function readOrder(dir: string, file = 'order.json'): string[] | null { return readJson<OrderFile>(path.join(dir, file))?.order ?? null; }
+export function writeOrder(dir: string, order: string[], file = 'order.json'): void {
+  fs.mkdirSync(dir, { recursive: true });
+  const seen = new Set<string>();
+  const clean = order.filter((id) => typeof id === 'string' && !seen.has(id) && (seen.add(id), true)).slice(0, 3000);
+  writeJson(path.join(dir, file), { order: clean, written: Date.now() } satisfies OrderFile);
+}
+
 // ---------- waits ----------
 
 export function setWait(dir: string, sessionId: string, on: WaitOn): void {
