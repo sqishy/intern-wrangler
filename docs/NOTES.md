@@ -425,3 +425,17 @@ and the most recently active of them are kept). Checked on his machine (read-onl
 - Live: B sent "gamma-test: the colour palette is ready" to alpha-test → flagged "may be meant for gamma-test" → Forward delivered it
   to gamma-test (its transcript has the peer message with the exact text) → Tell the sender reached B.
 - A session with no transcript yet (never prompted) is not in the snapshot, so it cannot be flagged or picked as a target.
+
+## Tags and groups (T, checked live 2026-12-02, test sessions)
+
+- Right-click a tab or a Status row → "Tags…": a small box with the tags comma-separated (suggests tags in use); Enter saves, Esc
+  cancels, empty removes them. Stored one file per session: `~/.claude/fleet/tags/<session id>.json` = `{session_id, tags, set_at}`
+  (`cleanTags`: trimmed, ≤ 32 chars, ≤ 12, duplicates ignoring case dropped).
+- Status column: a chip row (All + every tag in use, and a "Group" checkbox) appears once any session has a tag. Grouped: one
+  collapsible section per tag, sorted by name (a session with two tags shows in both, like objects in two Blender collections), then
+  "Untagged"; collapsed sections, the chosen chip and the Group switch are kept in localStorage. A chip filters to that tag. Rows show
+  their tags as small chips.
+- The roster carries `tags`; `who` prints them and takes an optional `tag` (case ignored): "message all minecraft builders" = `who`
+  with `tag: "minecraft builder"`, then SendMessage to each `to:` address. An unknown tag answers with the tags in use.
+- MCP server processes are per session and started with the session: a session started before an mcp.js change keeps the old tools
+  until it is restarted or resumed.

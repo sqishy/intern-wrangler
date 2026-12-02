@@ -79,6 +79,25 @@ describe('who', () => {
   });
 });
 
+describe('tags', () => {
+  it('stores tags per session and who filters by one', async () => {
+    const { setTags, listTags } = await import('../src/fleet/store');
+    expect(setTags(dir, 'S1', [' Minecraft  builder ', 'minecraft builder', 'roads', ''])).toEqual(['Minecraft builder', 'roads']);
+    expect(listTags(dir)).toEqual([expect.objectContaining({ session_id: 'S1', tags: ['Minecraft builder', 'roads'] })]);
+    writeRoster(dir, [
+      { id: 'aaaaaaaa-1', address: 'roads-a', title: 'Roads', folder: null, state: 'working', hosted: true, last_activity: 1, tags: ['Minecraft builder'] },
+      { id: 'bbbbbbbb-2', address: 'quest-b', title: 'Quests', folder: null, state: 'finished', hosted: true, last_activity: 1, tags: ['story'] },
+    ]);
+    const t = callTool('who', { tag: 'minecraft BUILDER' }, 'bbbbbbbb-2', dir).content[0].text;
+    expect(t).toMatch(/^1 sessions tagged "minecraft BUILDER"/);
+    expect(t).toContain('to: "roads-a"  Roads  tags: Minecraft builder');
+    expect(t).not.toContain('quest-b');
+    expect(callTool('who', { tag: 'painters' }, 'bbbbbbbb-2', dir).content[0].text).toMatch(/No session has the tag "painters". Tags in use: "Minecraft builder", "story"/);
+    expect(setTags(dir, 'S1', [])).toEqual([]);
+    expect(listTags(dir)).toEqual([]);
+  });
+});
+
 describe('tickets', () => {
   it('agents ask and close; the user can close too; derived closes are remembered', () => {
     const t = createTicket(dir, { session_id: 'A', kind: 'decision', title: 'Inn roof', question: 'Which?', options: ['a', 'b'] });

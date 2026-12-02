@@ -9,7 +9,7 @@ import {
   applyHookEvent, applyRawLine, deriveStatus, newSession, sameEvent, ticketFor,
   type HookEvent, type Liveness, type SessionState, type Status, type Ticket,
 } from './transcript';
-import { clearName, writeJson, listLocks, listNames, listTickets, listWaits, type LockFile, type NameFile, type TicketFile, type WaitFile } from '../fleet/store';
+import { clearName, writeJson, listLocks, listNames, listTags, listTickets, listWaits, type LockFile, type NameFile, type TicketFile, type WaitFile } from '../fleet/store';
 import { accountForUnknown } from './liveness';
 import { countWorkingSubagents } from './subagents';
 import { readClaudeSessions } from './claudeSessions';
@@ -71,6 +71,8 @@ export interface SessionView {
   /** Its messaging address (SendMessage / ListAgents name) from Claude Code's registry, and whether it was set or derived. */
   address: string | null;
   addressSource: 'user' | 'derived' | null;
+  /** His tags for it (~/.claude/fleet/tags/), e.g. "minecraft builder". */
+  tags: string[];
   waitsOn: WaitFile['on'] | null;
   lastActivity: number;
   phaseSince: number;
@@ -122,6 +124,7 @@ export class FleetWatcher extends EventEmitter {
   private locks: LockFile[] = [];
   private waits: WaitFile[] = [];
   private names: NameFile[] = [];
+  private tags = new Map<string, string[]>(); // by session id
   private lastSnapshotKey = '';
 
   constructor(readonly opts: WatcherOptions = defaultWatcherOptions()) {
@@ -176,7 +179,7 @@ export class FleetWatcher extends EventEmitter {
       fs.mkdirSync(this.opts.fleetDir, { recursive: true });
       this.stateWatcher = fs.watch(this.opts.fleetDir, { recursive: true }, (_ev, name) => {
         const rel = name?.toString() ?? '';
-        if (/^(tickets|locks|waits|names)[\\/][^.].*\.json$/.test(rel)) { this.stateDirty = true; this.schedule(); }
+        if (/^(tickets|locks|waits|names|tags)[\\/][^.].*\.json$/.test(rel)) { this.stateDirty = true; this.schedule(); }
       });
     } catch {
       this.stateWatcher = null;
@@ -188,6 +191,7 @@ export class FleetWatcher extends EventEmitter {
     this.locks = listLocks(this.opts.fleetDir);
     this.waits = listWaits(this.opts.fleetDir);
     this.names = listNames(this.opts.fleetDir);
+    this.tags = new Map(listTags(this.opts.fleetDir).map((t) => [t.session_id, t.tags]));
   }
 
   private watchStatus(): void {
@@ -372,6 +376,7 @@ export class FleetWatcher extends EventEmitter {
         currentTool: s.currentTool, lastAssistantText: s.lastAssistantText, lastPrompt: s.lastPrompt,
         model: s.model, contextTokens: s.contextTokens, context, contextLevel: levelFor(context?.pct), interrupted: s.interrupted,
         midTurn: !s.ended && (s.phase === 'working' || !!s.permission), backgroundTasks: s.backgroundTasks, subagents,
+        tags: this.tags.get(s.sessionId) ?? [],
         address: registry.get(s.sessionId)?.name ?? null,
         addressSource: ((src: string | undefined) => (src === 'user' || src === 'derived' ? src : null))(registry.get(s.sessionId)?.nameSource),
         liveness, pid: s.pid,
@@ -442,7 +447,7 @@ export class FleetWatcher extends EventEmitter {
     const snap = this.snapshot(now);
     // Skip identical snapshots (ignoring time) so the renderer only redraws on change; a forced publish
     // still goes out so "since" labels and the stalled clock move.
-    const key = JSON.stringify(snap.sessions.map((s) => [s.sessionId, s.status, s.subagents, s.address, s.liveness, s.lastActivity, s.title, s.currentTool, s.context?.tokens, s.context?.pct])) +
+    const key = JSON.stringify(snap.sessions.map((s) => [s.sessionId, s.status, s.subagents, s.address, s.tags, s.liveness, s.lastActivity, s.title, s.currentTool, s.context?.tokens, s.context?.pct])) +
       JSON.stringify(snap.tickets.map((t) => [t.key, t.kind, t.since])) + JSON.stringify(snap.limits) + JSON.stringify(snap.names) + JSON.stringify(snap.messages.map((m) => [m.key, m.status, m.flags.length])) +
       JSON.stringify(snap.chains.map((c) => [c.from, c.verdict, c.steps.length])) + JSON.stringify(snap.resources.map((r) => [r.key, r.holderId, r.queue.length, r.stuck]));
     if (!force && key === this.lastSnapshotKey) return;

@@ -252,6 +252,31 @@ export function markNameSynced(dir: string, sessionId: string, name: string): vo
 export function clearName(dir: string, sessionId: string): void { try { fs.unlinkSync(path.join(dir, 'names', `${sessionId}.json`)); } catch { /* none */ } }
 export function listNames(dir: string): NameFile[] { return readAll<NameFile>(path.join(dir, 'names')); }
 
+// ---------- tags (his groups of sessions, e.g. "minecraft builder"; set in the app) ----------
+
+export interface TagFile { session_id: string; tags: string[]; set_at: number }
+
+/** Trimmed, one line, at most 32 characters each and 12 in all; duplicates (ignoring case) dropped. */
+export function cleanTags(tags: string[]): string[] {
+  const out: string[] = [];
+  for (const t of tags) {
+    const c = t.replace(/\s+/g, ' ').trim().slice(0, 32);
+    if (c && !out.some((o) => o.toLowerCase() === c.toLowerCase())) out.push(c);
+  }
+  return out.slice(0, 12);
+}
+export function setTags(dir: string, sessionId: string, tags: string[]): string[] {
+  const file = path.join(dir, 'tags', `${sessionId}.json`);
+  const t = cleanTags(tags);
+  if (!t.length) { try { fs.unlinkSync(file); } catch { /* none */ } return t; }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  writeJson(file, { session_id: sessionId, tags: t, set_at: Date.now() } satisfies TagFile);
+  return t;
+}
+export function listTags(dir: string): TagFile[] { return readAll<TagFile>(path.join(dir, 'tags')); }
+/** Does a session carry this tag (case ignored)? */
+export function hasTag(tags: string[] | undefined, tag: string): boolean { return !!tags?.some((t) => t.toLowerCase() === tag.trim().toLowerCase()); }
+
 // ---------- waits ----------
 
 export function setWait(dir: string, sessionId: string, on: WaitOn): void {

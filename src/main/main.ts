@@ -10,7 +10,7 @@ import { FleetWatcher, defaultWatcherOptions, type Snapshot } from '../core/flee
 import { PtyHost, type HostedTab } from './ptyHost';
 import { PidChecker } from './procs';
 import { isRunning } from '../core/transcript';
-import { closeDerived, closeTickets, fleetDir, markNameSynced, setName, pruneTickets, readLock, releaseSession, unlock, writeRoster, type RosterEntry } from '../fleet/store';
+import { closeDerived, closeTickets, fleetDir, markNameSynced, setName, setTags, pruneTickets, readLock, releaseSession, unlock, writeRoster, type RosterEntry } from '../fleet/store';
 import { CpuLog } from './cpuLog';
 import { startDevControl } from './devControl';
 
@@ -95,7 +95,7 @@ let rosterKey = '';
 /** The fleet's sessions for the `who` tool, written when they change. */
 function updateRoster(snap: Snapshot, hosted: Set<string>): void {
   const sessions: RosterEntry[] = snap.sessions.filter((s) => isRunning(s, hosted.has(s.sessionId) ? true : null)).map((s) => ({
-    id: s.sessionId, address: s.address, title: s.title ?? s.project, folder: s.cwd, state: s.status, hosted: hosted.has(s.sessionId), last_activity: s.lastActivity,
+    id: s.sessionId, address: s.address, tags: s.tags, title: s.title ?? s.project, folder: s.cwd, state: s.status, hosted: hosted.has(s.sessionId), last_activity: s.lastActivity,
   }));
   const key = JSON.stringify(sessions.map((s) => [s.id, s.address, s.title, s.state, s.hosted, s.tags]));
   if (key === rosterKey) return;
@@ -286,6 +286,7 @@ app.whenReady().then(async () => {
     watcher.rescan();
     return true;
   });
+  ipcMain.handle('session:tags', (_e, sessionId: string, tags: string[]) => { const t = setTags(watcher.opts.fleetDir, sessionId, tags); watcher.rescan(); return t; });
   ipcMain.handle('session:nameSynced', (_e, sessionId: string, name: string) => { markNameSynced(watcher.opts.fleetDir, sessionId, name); return true; });
   // Clickable paths and URLs (src/renderer/termLinks.ts): resolve a batch of candidates against the session's folder (null = no such
   // file or folder), open one with its default program / Explorer, open an http(s) URL in his browser.

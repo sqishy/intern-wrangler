@@ -40,6 +40,7 @@ interface IdeApi extends LinkApi {
   rename(sessionId: string, name: string): Promise<boolean>;
   nameSynced(sessionId: string, name: string): Promise<boolean>;
   postMessage(to: string, text: string): Promise<{ ok: boolean; detail: string }>;
+  setTags(sessionId: string, tags: string[]): Promise<string[]>;
 }
 declare global { interface Window { ide: IdeApi; __dev: unknown } }
 const ide = window.ide;
@@ -333,6 +334,98 @@ function stripAfterRender(strip: HTMLElement): void {
   updateStripFade(strip);
 }
 
+// ---------- tags ----------
+// His tags for sessions (several each, e.g. "minecraft builder"), one file per session in ~/.claude/fleet/tags/. The Status column
+// groups by tag in collapsible sections (a session with two tags shows in both; untagged ones last), and a chip row filters to one tag.
+let tagFilter: string | null = localStorage.getItem('tagFilter');
+let groupByTag = localStorage.getItem('groupByTag') !== '0';
+const collapsedTags = new Set<string>(JSON.parse(localStorage.getItem('collapsedTags') ?? '[]') as string[]);
+const UNTAGGED = 'Untagged';
+const tagKey = (t: string) => t.toLowerCase();
+
+function allTags(rows: Row[]): string[] {
+  const seen = new Map<string, string>();
+  for (const r of rows) for (const t of r.view?.tags ?? []) if (!seen.has(tagKey(t))) seen.set(tagKey(t), t);
+  return [...seen.values()].sort((a, b) => a.localeCompare(b));
+}
+
+function renderTagBar(rows: Row[]): void {
+  const bar = $('tag-bar');
+  const tags = allTags(rows);
+  if (tagFilter && !tags.some((t) => tagKey(t) === tagKey(tagFilter!))) { tagFilter = null; localStorage.removeItem('tagFilter'); }
+  bar.hidden = tags.length === 0;
+  if (!tags.length) return;
+  const chip = (label: string, value: string | null) => {
+    const on = value == null ? tagFilter == null : tagFilter != null && tagKey(tagFilter) === tagKey(value);
+    const b = h('button', { type: 'button', class: 'tag-chip' + (on ? ' on' : ''), 'aria-pressed': String(on) }, label);
+    b.onclick = () => { tagFilter = value; if (value) localStorage.setItem('tagFilter', value); else localStorage.removeItem('tagFilter'); render(); };
+    return b;
+  };
+  const group = h('input', { type: 'checkbox', id: 'group-by-tag' }) as HTMLInputElement;
+  group.checked = groupByTag;
+  group.onchange = () => { groupByTag = group.checked; localStorage.setItem('groupByTag', groupByTag ? '1' : '0'); render(); };
+  bar.replaceChildren(chip('All', null), ...tags.map((t) => chip(t, t)), h('label', { class: 'tag-group', for: 'group-by-tag' }, group, ' Group'));
+}
+
+/** The running rows, filtered to the chosen tag, in collapsible tag sections when grouping is on. */
+function statusGroups(rows: Row[], rowFor: (r: Row) => HTMLElement): HTMLElement[] {
+  const shown = tagFilter ? rows.filter((r) => r.view?.tags.some((t) => tagKey(t) === tagKey(tagFilter!))) : rows;
+  const tags = allTags(rows);
+  if (!groupByTag || tagFilter || !tags.length) return shown.map(rowFor);
+  const out: HTMLElement[] = [];
+  const section = (name: string, members: Row[]) => {
+    if (!members.length) return;
+    const closed = collapsedTags.has(tagKey(name));
+    const head = h('button', { type: 'button', class: 'tag-head', 'aria-expanded': String(!closed) },
+      h('span', { class: 'caret', 'aria-hidden': 'true' }, closed ? '▸' : '▾'), h('span', { class: 'tag-name' }, name), h('span', { class: 'tag-count' }, String(members.length)));
+    head.onclick = () => {
+      if (closed) collapsedTags.delete(tagKey(name)); else collapsedTags.add(tagKey(name));
+      localStorage.setItem('collapsedTags', JSON.stringify([...collapsedTags]));
+      render();
+    };
+    out.push(head);
+    if (!closed) out.push(...members.map(rowFor));
+  };
+  for (const t of tags) section(t, shown.filter((r) => r.view?.tags.some((x) => tagKey(x) === tagKey(t))));
+  section(UNTAGGED, shown.filter((r) => !r.view?.tags.length));
+  return out;
+}
+
+/** A small box at the pointer: the tags as a comma-separated list. Enter saves, Esc cancels; empty removes them all. */
+function editTags(sessionId: string, name: string, x: number, y: number): void {
+  document.querySelector('.tag-editor')?.remove();
+  const cur = snap.sessions.find((s) => s.sessionId === sessionId)?.tags ?? [];
+  const known = allTags(rows());
+  const input = h('input', { type: 'text', class: 'rename-input', spellcheck: 'false', list: 'tag-suggestions',
+    'aria-label': `Tags for ${name}, separated by commas: Enter saves, Esc cancels` }) as HTMLInputElement;
+  input.value = cur.join(', ');
+  input.style.width = '28ch';
+  const dl = h('datalist', { id: 'tag-suggestions' }, ...known.map((t) => h('option', { value: t })));
+  const box = h('div', { class: 'ctx-menu tag-editor', role: 'dialog' },
+    h('span', { class: 'tag-editor-title' }, `Tags for ${name}`), input, dl,
+    h('span', { class: 'tag-editor-hint' }, 'Separate with commas. Known: ' + (known.join(', ') || 'none yet')));
+  box.style.left = `${Math.min(x, window.innerWidth - 320)}px`;
+  box.style.top = `${y}px`;
+  document.body.append(box);
+  let done = false;
+  const finish = (save: boolean) => {
+    if (done) return;
+    done = true;
+    box.remove();
+    if (!save) return;
+    const tags = input.value.split(',').map((t) => t.trim()).filter(Boolean);
+    void ide.setTags(sessionId, tags).then((t) => logSent(t.length ? `Tagged ${name}: ${t.join(', ')}.` : `Removed ${name}'s tags.`));
+  };
+  input.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+  };
+  input.onblur = () => setTimeout(() => { if (!box.contains(document.activeElement)) finish(true); }, 0);
+  input.focus();
+  input.select();
+}
+
 // ---------- renaming ----------
 // His names live in ~/.claude/fleet/names/ (main process); the watcher puts them in every session's title, so the tab, the Status
 // row, the waiting list, the question pane, the Queue tab and the `who` roster all follow. Editing is inline; while it is open the
@@ -534,11 +627,11 @@ function render(): void {
     const open = () => (r.hosted ? select({ kind: 'tab', id: r.hosted.id }) : select({ kind: 'external', sessionId: r.key }));
     el.onclick = open;
     // Renaming is right-click only (his rule, 2026-12-02: no double-click).
-    el.oncontextmenu = (e) => { e.preventDefault(); showMenu(e.clientX, e.clientY, [['Rename', () => startRename(r.key, 'row', r.name)]]); };
+    el.oncontextmenu = (e) => { e.preventDefault(); showMenu(e.clientX, e.clientY, [['Rename', () => startRename(r.key, 'row', r.name)], ['Tags…', () => editTags(r.key, r.name, e.clientX, e.clientY)]]); };
     el.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } };
     return el;
   };
-  if (renaming?.where !== 'row') list.replaceChildren(...all.map((r) => {
+  const rowFor = (r: Row): HTMLElement => {
     const st = STATES[r.status];
     const sel = (selected?.kind === 'tab' && r.hosted?.id === selected.id) || (selected?.kind === 'external' && selected.sessionId === r.key);
     const name = h('span', { class: 'row-name', title: r.view?.cwd ?? r.hosted?.cwd ?? '' }, r.name);
@@ -558,9 +651,12 @@ function render(): void {
         h('span', { class: 'row-top' }, h('span', { style: 'display:flex;min-width:0;align-items:baseline' }, name, tag), h('span', { class: 'row-since' }, ago(r.since, now))),
         label,
         h('span', { class: 'row-detail' }, r.detail),
+        r.view?.tags.length ? h('span', { class: 'row-tags' }, ...r.view.tags.map((t) => h('span', { class: 'row-tagchip' }, t))) : null,
         r.hosted ? null : h('span', { class: 'row-actions' }, resumeButton(r, true))));
     return el;
-  }));
+  };
+  renderTagBar(all);
+  if (renaming?.where !== 'row') list.replaceChildren(...statusGroups(all, rowFor));
   if (renaming?.where !== 'row') renderStatusTail(list, all, endedRows, rowEl, resumeButton, now);
 
   // tab strip
@@ -576,7 +672,7 @@ function render(): void {
     const b = h('button', { type: 'button', role: 'tab', class: 'tab' + (sel ? ' sel' : ''), 'aria-selected': String(sel), 'aria-label': `${name}, ${st.label.toLowerCase()}`, title: `${tip}\nRight-click to rename`, 'data-sid': t.sessionId },
       dot(st.color), h('span', { class: 'tab-name' }, name), r?.status === 'you' ? h('span', { class: 'q', 'aria-hidden': 'true' }, '?') : null, x);
     b.onclick = () => select({ kind: 'tab', id: t.id });
-    b.oncontextmenu = (e) => { e.preventDefault(); showMenu(e.clientX, e.clientY, [['Rename', () => startRename(t.sessionId, 'tab', name)]]); };
+    b.oncontextmenu = (e) => { e.preventDefault(); showMenu(e.clientX, e.clientY, [['Rename', () => startRename(t.sessionId, 'tab', name)], ['Tags…', () => editTags(t.sessionId, name, e.clientX, e.clientY)]]); };
     return b;
   }));
   stripAfterRender(strip);

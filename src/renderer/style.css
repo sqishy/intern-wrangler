@@ -65,6 +65,18 @@ button, input { font-family: inherit; }
 .tab.renaming { cursor: text; padding: 3px 6px; }
 .rename-input { font: inherit; font-size: 13px; color: #fff; background: var(--term); border: 1px solid var(--tab-sel-border); border-radius: 4px; padding: 2px 6px; min-width: 12ch; width: 22ch; max-width: 100%; outline: none; }
 .row-name .rename-input { width: 100%; font-family: var(--mono); }
+.tag-bar { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; padding: 0 12px 8px; }
+.tag-chip { font-size: 12px; padding: 2px 9px; border-radius: 999px; border: 1px solid #343840; background: transparent; color: var(--soft); cursor: pointer; }
+.tag-chip.on { background: var(--tab-sel); border-color: var(--tab-sel-border); color: #fff; }
+.tag-group { font-size: 12px; color: var(--muted); margin-left: auto; }
+.tag-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 8px 12px 4px; border: 0; background: transparent; color: var(--soft); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; cursor: pointer; text-align: left; }
+.tag-head .caret { width: 10px; color: var(--muted); }
+.tag-head .tag-count { color: var(--muted); font-weight: 500; }
+.row-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+.row-tagchip { font-size: 11px; padding: 0 6px; border-radius: 999px; background: var(--chip); color: var(--soft); }
+.tag-editor { padding: 10px; gap: 6px; }
+.tag-editor-title { font-size: 12px; font-weight: 600; color: var(--soft); }
+.tag-editor-hint { font-size: 11px; color: var(--muted); max-width: 30ch; }
 .ctx-menu { position: fixed; z-index: 1000; min-width: 140px; padding: 4px; background: var(--bar); border: 1px solid #343840; border-radius: 6px; box-shadow: 0 6px 20px rgba(0,0,0,.45); display: flex; flex-direction: column; }
 .ctx-menu button { text-align: left; padding: 6px 10px; border: 0; border-radius: 4px; background: transparent; color: var(--text); font-size: 13px; cursor: pointer; }
 .ctx-menu button:hover, .ctx-menu button:focus { background: var(--sel); outline: none; }

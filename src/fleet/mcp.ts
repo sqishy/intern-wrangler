@@ -4,7 +4,7 @@
 import * as path from 'node:path';
 import * as readline from 'node:readline';
 import {
-  clearWait, closeTickets, createTicket, fleetDir, lock, readRoster, setWait, unlock, type TicketKind,
+  clearWait, closeTickets, createTicket, fleetDir, hasTag, lock, readRoster, setWait, unlock, type TicketKind,
 } from './store';
 
 const arg = (name: string) => { const i = process.argv.indexOf(`--${name}`); return i >= 0 ? process.argv[i + 1] : undefined; };
@@ -34,8 +34,8 @@ export const TOOLS = [
   },
   {
     name: 'who',
-    description: 'List the Claude Code sessions in the fleet: id prefix, messaging address (the name for SendMessage), title, state, folder. Look the address up here right before every SendMessage; never reuse a name from earlier.',
-    inputSchema: { type: 'object', properties: {} },
+    description: 'List the Claude Code sessions in the fleet: id prefix, messaging address (the name for SendMessage), title, tags, state, folder. Give `tag` to list only the sessions with that tag (e.g. "minecraft builder"), say to message all of them. Look the address up here right before every SendMessage; never reuse a name from earlier.',
+    inputSchema: { type: 'object', properties: { tag: { type: 'string', description: 'Only sessions with this tag (case ignored)' } } },
   },
   {
     name: 'wait_for',
@@ -84,8 +84,14 @@ export function callTool(name: string, a: Record<string, unknown>, session = SES
       const r = readRoster(dir);
       if (!r) return text('No roster: the Agent IDE app is not running, so the fleet is unknown.');
       const age = Math.round((Date.now() - r.written) / 60_000);
-      const lines = r.sessions.map((x) => `${x.id.slice(0, 8)}${x.id === session ? ' (you)' : ''}  to: ${x.address ? JSON.stringify(x.address) : '(unknown)'}  ${x.title}  [${x.state}]  ${x.folder ?? ''}`);
-      const head = `${r.sessions.length} sessions (as of ${age < 1 ? 'now' : `${age} min ago`}). SendMessage takes the "to:" address (it changes when a session is renamed, so look it up right before sending); wait_for takes the 8-character id.`;
+      const tag = s('tag').trim();
+      const list = tag ? r.sessions.filter((x) => hasTag(x.tags, tag)) : r.sessions;
+      if (tag && !list.length) {
+        const all = [...new Set(r.sessions.flatMap((x) => x.tags ?? []))];
+        return text(`No session has the tag "${tag}". Tags in use: ${all.length ? all.map((t) => JSON.stringify(t)).join(', ') : 'none'}.`);
+      }
+      const lines = list.map((x) => `${x.id.slice(0, 8)}${x.id === session ? ' (you)' : ''}  to: ${x.address ? JSON.stringify(x.address) : '(unknown)'}  ${x.title}${x.tags?.length ? `  tags: ${x.tags.join(', ')}` : ''}  [${x.state}]  ${x.folder ?? ''}`);
+      const head = `${list.length} sessions${tag ? ` tagged "${tag}"` : ''} (as of ${age < 1 ? 'now' : `${age} min ago`}). SendMessage takes the "to:" address (it changes when a session is renamed, so look it up right before sending); wait_for takes the 8-character id.`;
       return text([head, ...lines].join('\n'));
     }
     case 'wait_for': {
