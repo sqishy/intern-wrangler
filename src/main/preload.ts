@@ -38,6 +38,7 @@ contextBridge.exposeInMainWorld('ide', {
   markStutter: () => ipcRenderer.invoke('stutter:mark'),
   onStutterMarked: on('stutter:marked'),
   ignoreMessage: (key: string, on: boolean) => ipcRenderer.invoke('msg:ignore', key, on),
+  frequentFolders: () => ipcRenderer.invoke('folders:frequent'),
   setOrder: (order: string[]) => ipcRenderer.invoke('order:set', order),
   setTags: (sessionId: string, tags: string[]) => ipcRenderer.invoke('session:tags', sessionId, tags),
   rename: (sessionId: string, name: string) => ipcRenderer.invoke('session:rename', sessionId, name),

@@ -44,6 +44,7 @@ interface IdeApi extends LinkApi, ViewerApi {
   postMessage(to: string, text: string): Promise<{ ok: boolean; detail: string }>;
   setTags(sessionId: string, tags: string[]): Promise<string[]>;
   setOrder(order: string[]): Promise<boolean>;
+  frequentFolders(): Promise<{ cwd: string; sessions: number; last: number }[]>;
   ignoreMessage(key: string, on: boolean): Promise<boolean>;
   markStutter(): Promise<{ ok: boolean; at: number; file: string; error: string }>;
   onStutterMarked(cb: (r: { ok: boolean; at: number; file: string; error: string }) => void): () => void;
@@ -1102,32 +1103,27 @@ async function resumeTab(sessionId: string, cwd: string | null): Promise<HostedT
   return tab;
 }
 
+// "Frequently used" (his ask, 2026-12-02: instead of resuming a recent session): the folders his sessions run in most, so a
+// new session in a project he works in often is one click. Resuming stays in the Status column ("Show ended sessions").
+let frequentAsked = 0;
 function renderRecent(): void {
   const box = $('recent');
-  const list = snap.sessions.filter((s) => !tabBySession(s.sessionId) && s.cwd).slice(0, 15);
-  if (!list.length) { box.replaceChildren(h('p', { class: 'note muted', style: 'margin:4px 0' }, 'No recent sessions to resume.')); return; }
-  box.replaceChildren(h('h3', {}, 'Or resume a recent session'), ...list.map((s) => {
-    // A session that has not ended may still be open in another terminal; two copies of one session would both write to
-    // it. Unless its end was seen (SessionEnd hook), the first click asks, the second resumes.
-    const asked = resumeAsked.has(s.sessionId) || s.status === 'ended';
-    const b = h('button', { type: 'button', title: `claude --resume ${s.sessionId} in ${s.cwd}` },
-      asked && s.status !== 'ended' ? 'Closed it there? Resume' : 'Resume');
-    b.onclick = () => {
-      if (!asked) { resumeAsked.add(s.sessionId); renderRecent(); return; }
-      resumeAsked.delete(s.sessionId);
-      ($('new-form') as HTMLFormElement).hidden = true;
-      box.hidden = true;
-      void resumeTab(s.sessionId, s.cwd);
-    };
-    if (resumeAsked.has(s.sessionId) && s.status !== 'ended') {
-      return h('div', {}, h('div', { class: 'recent-row' }, dot(STATES[s.status]?.color ?? '#a3a8b0'), h('span', { class: 'r-name' }, displayName(s)),
-        h('span', { class: 'r-cwd' }, `${s.cwd} · ${ago(s.lastActivity)}`), b),
-        h('p', { class: 'q-warn', style: 'margin:0 4px 6px' }, 'If this session is still open in another terminal, close it there first: two copies of one session would both write to it.'));
-    }
-    return h('div', { class: 'recent-row' }, dot(STATES[s.status]?.color ?? '#a3a8b0'), h('span', { class: 'r-name' }, displayName(s)),
-      h('span', { class: 'r-cwd' }, `${s.cwd} · ${ago(s.lastActivity)}`), b);
+  // Counted by the main process over 30 days of transcripts; asked again at most once a minute (the form re-renders on snapshots).
+  if (Date.now() - frequentAsked > 60_000) {
+    frequentAsked = Date.now();
+    void ide.frequentFolders().then((list) => { frequent = list; if (!box.hidden) renderRecent(); });
+  }
+  if (!frequent.length) { box.replaceChildren(); return; }
+  box.replaceChildren(h('h3', {}, 'Frequently used'), ...frequent.map((f) => {
+    const cwd = f.cwd.replace(/\\/g, '/');
+    const b = h('button', { type: 'button', class: 'primary', title: `Start claude in ${cwd}` }, 'Start');
+    b.onclick = () => { ($('new-form') as HTMLFormElement).hidden = true; box.hidden = true; void newTab(f.cwd); };
+    const name = cwd.split('/').pop() || cwd;
+    return h('div', { class: 'recent-row' }, h('span', { class: 'r-name' }, name),
+      h('span', { class: 'r-cwd' }, `${cwd} · ${f.sessions} session${f.sessions === 1 ? '' : 's'} · last used ${ago(f.last)}${ago(f.last) === 'now' ? '' : ' ago'}`), b);
   }));
 }
+let frequent: { cwd: string; sessions: number; last: number }[] = [];
 
 // ---------- the splitter between the terminal and the question pane ----------
 function setupSplitter(): void {

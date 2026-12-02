@@ -557,3 +557,15 @@ and the most recently active of them are kept). Checked on his machine (read-onl
 - Live: agent-ide's converted TODO.md showed 4 areas, 8 tasks, 0 misfits; a temporary `[doing: envtest]` showed on top and its link
   opened the session. cobblemon-adventure-world's TODO.md (not converted yet, another agent's job) showed "785 lines don't fit".
 - Agent rule 8: keep the repo's TODO.md in this format; `[doing: <your name>]` while working on a task; delete it when done.
+
+## "Frequently used" in the new-session form (checked live 2026-12-02, read-only on his transcripts)
+
+- The "+" form lists the folders his sessions ran in over the last 30 days instead of recent sessions to resume (resuming stays under
+  Status → Show ended sessions). `src/main/frequentFolders.ts`: every top-level `~/.claude/projects/<slug>/*.jsonl` with mtime in the
+  window; its folder from a line's `"cwd"` (the slug is lossy), read from the first 64 KB, else the last 64 KB (some first lines are
+  megabytes); cached per file. Only interactive sessions count (`"entrypoint":"cli"`; `sdk-cli` = print mode / Agent SDK runs: 95
+  sessions of an experiment in a scratch folder were noise), only Windows paths (not `/home/agent` cloud sessions), not the home
+  folder, not `<repo>/scratch` or the postman folder. Ranked by sessions, then most recent; top 10; IPC `folders:frequent`, asked again
+  at most once a minute. Row: name, path, "N sessions · last used X ago", Start (a new tab there).
+- His long-lived sessions make counts low for the projects he works in most (cobblemon-adventure-world: 8 sessions in 30 days, used
+  now; majoras slm: 35, 6 days ago, ranks first).

@@ -6,6 +6,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { fromGitBash } from '../core/links';
 import { post } from './postman';
+import { frequentFolders } from './frequentFolders';
 import { markStutter } from './stutterMark';
 import { autoNameFolder, firstPrompt, suggestName } from './autoName';
 import { FleetWatcher, defaultWatcherOptions, type Snapshot } from '../core/fleetWatcher';
@@ -322,6 +323,8 @@ app.whenReady().then(async () => {
   ipcMain.handle('stutter:mark', () => doMark());
   if (!flag('dev-control') && !globalShortcut.register('CommandOrControl+Alt+M', doMark)) console.warn('[mark] Ctrl+Alt+M is taken by another program');
   ipcMain.handle('msg:ignore', (_e, key: string, on: boolean) => { setIgnored(watcher.opts.fleetDir, key, on); watcher.rescan(); return true; });
+  // The new-session form's "Frequently used" folders (30 days of transcripts; test and helper folders left out).
+  ipcMain.handle('folders:frequent', () => frequentFolders({ exclude: [path.join(ROOT, 'scratch'), path.join(app.getPath('userData'), 'agent-ide-postman')] }));
   ipcMain.handle('order:set', (_e, order: string[]) => { writeOrder(watcher.opts.fleetDir, order, watcher.opts.orderFile); return true; });
   ipcMain.handle('session:tags', (_e, sessionId: string, tags: string[]) => { const t = setTags(watcher.opts.fleetDir, sessionId, tags); watcher.rescan(); return t; });
   ipcMain.handle('session:nameSynced', (_e, sessionId: string, name: string) => { markNameSynced(watcher.opts.fleetDir, sessionId, name); return true; });
