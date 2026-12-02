@@ -320,3 +320,17 @@ and the most recently active of them are kept). Checked on his machine (read-onl
   errors"`), SGR dim. The rename sync reads the box with dim cells blanked (`bottomLinesNoDim`), else it would take the suggestion
   for a draft and wait forever. Checked: a fresh session synced at once; with "my draft" typed it waited. `__dev.cellAttrs(tab, text)`
   dumps a row's cell attributes for checks like this.
+
+## Taskbar pin and Start search (2026-12-02)
+
+- **Cause of "Electron" in Start and the bare-Electron pin:** Electron itself writes `Start Menu/Programs/Electron.lnk` (target bare
+  electron.exe, no arguments, carrying the current AppUserModelID) the first time a toast is shown. Checked with a probe app in
+  `scratch/lnkprobe` (AUMID `agent-ide-probe`: the link appeared at once, even though the toast was then refused by his settings). Step 0
+  showed toasts with id `agent-ide`, so the stray link shared the id with "Agent IDE.lnk" and Start listed the app as "Electron". The
+  lead deleted it. Now: the app shows no toasts (his rule; `test/noToasts.test.ts` fails if `new Notification(` comes back), and on
+  start `removeStrayElectronLink()` deletes an `Electron.lnk` that is exactly ours (our electron.exe, no args, id `agent-ide`); checked
+  by recreating it with the probe and starting the test app.
+- **Pinning the running window:** `win.setAppDetails` sets the window's relaunch properties (id `agent-ide`, relaunch command
+  `"<electron.exe>" "<repo>"`, the same as the shortcut, display name "Agent IDE", icon). Read back from the window's property store
+  with `tools/window-props.ps1 -ProcessId <electron main pid>`. A pin made before this fix keeps the bare command: unpin it and pin again
+  (or pin "Agent IDE" from Start).

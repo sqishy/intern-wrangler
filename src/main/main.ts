@@ -115,6 +115,25 @@ function subagentsActive(transcript: string): boolean {
   } catch { return false; }
 }
 const SHORTCUT = () => path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Agent IDE.lnk');
+
+/**
+ * Electron writes Start Menu/Programs/Electron.lnk (target bare electron.exe, no arguments, carrying the app's AppUserModelID) the
+ * first time a toast is shown (checked 2026-12-02 with a probe app). Sharing the id with "Agent IDE.lnk", it made Start list the app
+ * as "Electron" and taskbar pins start bare Electron. The app shows no toasts now (his rule); this removes such a link if one appears,
+ * but only one that is exactly that: our electron.exe, no arguments, our id.
+ */
+function removeStrayElectronLink(): void {
+  if (process.platform !== 'win32') return;
+  const link = path.join(path.dirname(SHORTCUT()), 'Electron.lnk');
+  try {
+    if (!fs.existsSync(link)) return;
+    const l = shell.readShortcutLink(link);
+    if (path.resolve(l.target) === path.resolve(process.execPath) && !l.args && l.appUserModelId === APP_ID) {
+      fs.unlinkSync(link);
+      console.log(`[shortcut] removed stray ${link}`);
+    }
+  } catch (e) { console.warn(`[shortcut] ${e}`); }
+}
 function writeShortcut(force: boolean): string | null {
   if (process.platform !== 'win32') return null;
   const link = SHORTCUT();
@@ -143,6 +162,13 @@ function createWindow(): void {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: !flag('hidden') },
   });
   win.setMenuBarVisibility(false);
+  // Pinning the running window: without these Windows pins bare electron.exe (no repo argument), which opens Electron's default app.
+  if (process.platform === 'win32') {
+    win.setAppDetails({
+      appId: APP_ID, appIconPath: path.join(ROOT, 'assets', 'icon.ico'), appIconIndex: 0,
+      relaunchCommand: `"${process.execPath}" "${ROOT}"`, relaunchDisplayName: 'Agent IDE',
+    });
+  }
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'), { query: { renderer: termRenderer } });
   win.on('closed', () => { win = null; });
   win.on('focus', () => win?.flashFrame(false));
@@ -187,6 +213,7 @@ app.whenReady().then(async () => {
     return;
   }
   writeShortcut(false);
+  removeStrayElectronLink();
   const ptys = new PtyHost({
     root: ROOT,
     log: (l) => console.log(l),
