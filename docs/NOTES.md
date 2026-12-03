@@ -346,6 +346,10 @@ and the most recently active of them are kept). Checked on his machine (read-onl
   10 s). Plain click opens (`path:open`: exists check, then `shell.openPath`, folders in Explorer; `url:open`: http(s) only,
   `shell.openExternal`); a drag selects (the click is ignored while there is a selection). A failure goes to the Sent list, never a
   dialog.
+- **OSC 8 links bypass the link provider:** Claude Code prints links as OSC 8 hyperlinks, and xterm activates those with its own
+  handler (`confirm()` then `window.open()`), which Electron opened as an app window (claude.ai hung on Cloudflare's "verify you're
+  human"). Terminals now pass `linkHandler` (to `url:open`), and the main window denies every `window.open` and `will-navigate`
+  away from `file:`, sending http(s) to `shell.openExternal`.
 - **Claude Code wraps its own text, and xterm also marks it wrapped:** a long path in a reply came out as
   `● 1. C:/Users/.../docs/NOTES.m` (row filled to the last column) + `     d.` (Ink's indent written into the next row, which xterm
   flags `isWrapped`). So rows are joined when xterm says wrapped or the row above is full, and an indented continuation is read two

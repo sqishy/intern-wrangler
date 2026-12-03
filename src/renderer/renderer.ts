@@ -157,6 +157,9 @@ function createTerminal(tab: HostedTab, size: { cols: number; rows: number }): T
   const term = new Terminal({
     cols: size.cols, rows: size.rows,
     ...TERMINAL_OPTIONS, cursorBlink: false, scrollback: 5000, allowProposedApi: true,
+    // OSC 8 hyperlinks (Claude Code prints its links this way). xterm's default handler asks confirm() and calls window.open(),
+    // which Electron turns into a window of its own (claude.ai hung there on Cloudflare's check): open them in his browser.
+    linkHandler: { activate: (_e, uri) => { void ide.openUrl(uri).then((ok) => { if (!ok) logSent(`Not opened (not http/https): ${uri}`); }); } },
   });
   const fit = new FitAddon();
   term.loadAddon(fit);

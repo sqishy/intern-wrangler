@@ -176,6 +176,16 @@ function createWindow(): void {
     });
   }
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'), { query: { renderer: termRenderer } });
+  // No link may open an Electron window or move the app's page: http(s) goes to his browser, anything else is refused.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e, url) => {
+    if (url.startsWith('file:')) return; // reloads of the app's own page
+    e.preventDefault();
+    if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+  });
   win.on('closed', () => { win = null; });
   win.on('focus', () => win?.flashFrame(false));
   // Reload the window (renderer-only changes) without touching any session: F5 or Ctrl+Shift+R. Not Ctrl+R: in a terminal
