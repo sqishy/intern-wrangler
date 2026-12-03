@@ -414,7 +414,8 @@ function sectionOf(row: HTMLElement): string | null {
 }
 
 function clearDropMarks(): void { for (const x of document.querySelectorAll('.drop-before, .drop-after')) x.classList.remove('drop-before', 'drop-after'); }
-function makeDraggable(el: HTMLElement, sid: string): void {
+/** Drag to reorder: Status rows (vertical) and terminal tabs (horizontal) move the same order (order.json), so both always match. */
+function makeDraggable(el: HTMLElement, sid: string, axis: 'x' | 'y' = 'y'): void {
   el.addEventListener('dragstart', (e) => {
     dragSid = sid;
     el.classList.add('dragging');
@@ -426,7 +427,7 @@ function makeDraggable(el: HTMLElement, sid: string): void {
     if (!dragSid || dragSid === sid) return;
     e.preventDefault();
     const r = el.getBoundingClientRect();
-    const after = e.clientY > r.top + r.height / 2;
+    const after = axis === 'x' ? e.clientX > r.left + r.width / 2 : e.clientY > r.top + r.height / 2;
     clearDropMarks();
     el.classList.add(after ? 'drop-after' : 'drop-before');
   });
@@ -800,7 +801,7 @@ function render(): void {
   const strip = $('tab-strip');
   const orderIdx = new Map(everything.map((r, i) => [r.key, i]));
   const tabsInOrder = [...tabs.values()].sort((a, b) => (orderIdx.get(a.sessionId) ?? -1) - (orderIdx.get(b.sessionId) ?? -1));
-  if (renaming?.where !== 'tab') strip.replaceChildren(...tabsInOrder.map((t) => {
+  if (renaming?.where !== 'tab' && !dragSid) strip.replaceChildren(...tabsInOrder.map((t) => {
     const r = all.find((x) => x.hosted === t);
     const st = STATES[r?.status ?? 'starting'];
     const sel = selected?.kind === 'tab' && selected.id === t.id;
@@ -808,8 +809,9 @@ function render(): void {
     x.onclick = (e) => { e.stopPropagation(); closeTab(t.id); };
     const tip = `${r?.name ?? shortPath(t.cwd)}: ${st.label}, ${contextTip(r?.view?.context)}`;
     const name = r?.name ?? shortPath(t.cwd);
-    const b = h('button', { type: 'button', role: 'tab', class: 'tab' + (sel ? ' sel' : ''), 'aria-selected': String(sel), 'aria-label': `${name}, ${st.label.toLowerCase()}`, title: `${tip}\nRight-click to rename`, 'data-sid': t.sessionId },
+    const b = h('button', { type: 'button', role: 'tab', class: 'tab' + (sel ? ' sel' : ''), 'aria-selected': String(sel), 'aria-label': `${name}, ${st.label.toLowerCase()}`, title: `${tip}\nDrag to reorder; right-click to rename`, 'data-sid': t.sessionId, draggable: 'true' },
       dot(st.color), h('span', { class: 'tab-name' }, name), r?.status === 'you' ? h('span', { class: 'q', 'aria-hidden': 'true' }, '?') : null, x);
+    makeDraggable(b, t.sessionId, 'x');
     b.onclick = () => select({ kind: 'tab', id: t.id });
     b.oncontextmenu = (e) => { e.preventDefault(); showMenu(e.clientX, e.clientY, [['Rename', () => startRename(t.sessionId, 'tab', name)], ['Auto-name', () => autoName(t.sessionId, 'tab', name)], ['Tags…', () => editTags(t.sessionId, name, e.clientX, e.clientY)]]); };
     return b;

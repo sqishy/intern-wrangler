@@ -451,6 +451,9 @@ and the most recently active of them are kept). Checked on his machine (read-onl
 - Tag groups use the same order. Dropping a row into another tag's section also adds that tag (his rule, 2026-12-02); its other tags
   stay, and dropping into "Untagged" changes no tags. Rows carry `data-section` (the section they are drawn in). Checked live.
 - Test runs (`--dev-control`) use `order-dev.json`, so a test never reorders his list. Test sessions are tagged "test".
+- Terminal tabs drag the same way (horizontal: a blue bar left or right of the target tab); a drop writes the same order.json, so
+  tabs and Status always match. No tags change from a tab drop. The strip is not rebuilt while dragging. Checked: dragging the third
+  tab onto the first's left half put it first in both the strip and the Status column; a plain click still selects.
 
 ## Agents name themselves (checked live 2026-12-02)
 

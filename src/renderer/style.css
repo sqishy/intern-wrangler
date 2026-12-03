@@ -49,6 +49,9 @@ button, input { font-family: inherit; }
 .row.dragging { opacity: .45; }
 .row.drop-before { box-shadow: inset 0 2px 0 var(--tab-sel-border); }
 .row.drop-after { box-shadow: inset 0 -2px 0 var(--tab-sel-border); }
+.tab.drop-before { box-shadow: inset 3px 0 0 var(--tab-sel-border); }
+.tab.drop-after { box-shadow: inset -3px 0 0 var(--tab-sel-border); }
+.tab.dragging { opacity: .45; }
 .waiting .row { box-shadow: inset 3px 0 0 transparent; }
 .waiting .row.sel { box-shadow: inset 3px 0 0 var(--amber); }
 .waiting .row-title { font-size: 13px; color: #d4d7dc; line-height: 1.4; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
