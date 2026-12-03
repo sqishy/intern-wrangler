@@ -92,7 +92,9 @@ interface Tab { id: string; sessionId: string; cwd: string; started: number; ali
 const tabs = new Map<string, Tab>();
 let snap: Snapshot = { at: Date.now(), sessions: [], tickets: [], limits: [], chains: [], resources: [], names: [], messages: [], order: null, repos: [], reports: [] };
 let selected: { kind: 'tab'; id: string } | { kind: 'external'; sessionId: string } | { kind: 'viewer' } | null = null;
-let openTicket: string | null = null; // sessionId of the ticket shown in the question pane
+let openTicket: string | null = null; // key of the ticket shown in the question pane (one session can have several)
+/** The key of a session's oldest open ticket, for places that open "that session's question". */
+const ticketKeyOf = (sid: string): string | null => visibleTickets().find((t) => t.sessionId === sid)?.key ?? null;
 let defaults = { cwd: '', renderer: 'webgl' };
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -902,10 +904,10 @@ function renderWaiting(now: number): void {
   const list = $('waiting-list');
   const tickets = visibleTickets();
   $('inbox-count').textContent = String(tickets.length);
-  if (openTicket && !tickets.some((t) => t.sessionId === openTicket)) openTicket = null;
-  if (!openTicket && tickets.length) openTicket = tickets[0].sessionId;
+  if (openTicket && !tickets.some((t) => t.key === openTicket)) openTicket = null;
+  if (!openTicket && tickets.length) openTicket = tickets[0].key;
   list.replaceChildren(...tickets.map((t) => {
-    const sel = t.sessionId === openTicket;
+    const sel = t.key === openTicket;
     const talking = (drafts.get(t.key) ?? '').length > 0;
     const b = h('button', { type: 'button', class: 'row' + (sel ? ' sel' : ''), 'aria-pressed': String(sel) },
       dot(STATES.you.color),
@@ -916,11 +918,11 @@ function renderWaiting(now: number): void {
         talking ? h('span', { class: 'small', style: 'color:#8ab4f8' }, 'draft') : null));
     // Like the mock-up: the question opens in the pane and the terminal switches to that session (its tab, scrolled into view,
     // or the read-only view of a session started outside the app).
-    b.onclick = () => { openTicket = t.sessionId; showSession(t.sessionId); };
+    b.onclick = () => { openTicket = t.key; showSession(t.sessionId); };
     return b;
   }));
   if (!tickets.length) list.append(h('p', { class: 'empty' }, 'Nothing is waiting on you.'));
-  renderQuestion(tickets.find((t) => t.sessionId === openTicket) ?? null, now);
+  renderQuestion(tickets.find((t) => t.key === openTicket) ?? null, now);
 }
 
 function renderQuestion(t: Ticket | null, now: number): void {
@@ -1105,7 +1107,7 @@ function renderQuestion(t: Ticket | null, now: number): void {
 let menuTimer = 0;
 function screenChanged(id: string): void {
   if (menuTimer) return;
-  const t = visibleTickets().find((x) => x.sessionId === openTicket);
+  const t = visibleTickets().find((x) => x.key === openTicket);
   if (!t || t.kind !== 'permission' || tabBySession(t.sessionId)?.id !== id) return;
   menuTimer = window.setTimeout(() => { menuTimer = 0; renderWaiting(Date.now()); }, 250);
 }
@@ -1197,7 +1199,7 @@ const VERDICT: Record<string, { color: string; text: (root: string) => string }>
 function goToSession(sid: string): void {
   view = 'work';
   const t = tabBySession(sid);
-  if (snap.tickets.some((k) => k.sessionId === sid)) openTicket = sid;
+  const k = ticketKeyOf(sid); if (k) openTicket = k;
   paneSig = '';
   select(t ? { kind: 'tab', id: t.id } : { kind: 'external', sessionId: sid });
 }
@@ -1712,7 +1714,7 @@ async function main(): Promise<void> {
   ide.onSnapshot((s) => { snap = s; render(); if (!recent.hidden) renderRecent(); autoNameSessions(); syncNames(); });
   setInterval(syncNames, 3000); // an idle moment can come without a new snapshot (he clears his draft)
   ide.onLog((line) => logSent(line));
-  ide.onOpenTicket((sid) => { openTicket = sid; showSession(sid); });
+  ide.onOpenTicket((sid) => { openTicket = ticketKeyOf(sid); showSession(sid); });
   const first = await ide.fleet();
   if (first) snap = first;
   render();
