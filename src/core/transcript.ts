@@ -154,6 +154,10 @@ export function applyLine(s: SessionState, o: Record<string, unknown>, now: numb
       }
       if (isToolResult) { setPhase(s, 'working', at); return; }
       if (o.isMeta === true) return; // skill bodies, injected context
+      // A local command (/compact, /rename, ...), its output, and the summary /compact leaves start no turn: after a /compact the
+      // session sits idle, and these lines made it look Working and then Stalled (Story Agent, 2026-12-02). A command that does
+      // start a turn (a skill) is followed by assistant lines, which set Working anyway.
+      if (o.isCompactSummary === true || /^\s*(<local-command|<command-name>)/.test(text)) return;
       if (text && !NOT_A_PROMPT.test(text)) { s.lastPrompt = text; pushStep(s, 'you', text); }
       // Any other user line (a prompt, a task notification, a message from another session) starts a turn.
       setPhase(s, 'working', at);
@@ -250,9 +254,10 @@ export function applyHookEvent(s: SessionState, e: HookEvent): void {
       return;
     case 'Notification': {
       // permission_prompt, elicitation_dialog (an MCP server asks), agent_needs_input: all wait on the user.
-      // idle_prompt only says the session has sat idle; the transcript already knows that.
+      // idle_prompt: the session sits at its prompt waiting for input, so no turn is running whatever the transcript suggested.
       const type = e.notification_type ?? (/permission/i.test(e.message ?? '') ? 'permission_prompt' : '');
       if (NEEDS_USER.has(type)) s.permission = { since: e.ts, message: e.message ?? 'Waiting for you', type };
+      else if (type === 'idle_prompt' && s.phase === 'working' && e.ts >= s.lastActivity) setPhase(s, 'idle', e.ts);
       return;
     }
     case 'Stop':

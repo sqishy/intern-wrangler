@@ -29,6 +29,21 @@ describe('applyLine', () => {
     expect(deriveStatus(s, T0 + 1000)).toBe('working');
   });
 
+  it('/compact and its summary start no turn (Story Agent showed Stalled after a /compact, 2026-12-02)', () => {
+    const s = run([user(0, 'go'), asst(1, [text('Done.')], 'end_turn'),
+      user(10, '<command-name>/compact</command-name> <command-message>compact</command-message>'),
+      user(50, 'This session is being continued from a previous conversation...', { isCompactSummary: true }),
+      user(51, '<local-command-stdout>Compacted</local-command-stdout>')]);
+    expect(s.phase).toBe('idle');
+    expect(deriveStatus(s, T0 + 3600_000)).toBe('finished');
+  });
+
+  it('an idle_prompt notification ends a turn the transcript left open', () => {
+    const s = run([user(0, 'go')]);
+    applyHookEvent(s, { ts: T0 + 60_000, event: 'Notification', session_id: 'S', notification_type: 'idle_prompt' });
+    expect(s.phase).toBe('idle');
+  });
+
   it('tool use and results keep it working and name the tool', () => {
     const s = run([user(0, 'go'), asst(1, [{ type: 'thinking', thinking: '' }], 'tool_use'), asst(2, [toolUse('Bash')], 'tool_use')]);
     expect(s.phase).toBe('working');
