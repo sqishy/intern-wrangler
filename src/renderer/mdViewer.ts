@@ -87,6 +87,41 @@ function joinPath(dir: string, rel: string): string {
 }
 const slug = (s: string) => s.trim().toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, '').replace(/\s+/g, '-');
 
+/** Markdown to sanitized HTML (same rules as the viewer), for other panes (the Reports tab). */
+export function renderMarkdown(text: string): string {
+  return DOMPurify.sanitize(md.render(text), { ADD_ATTR: ['checked', 'disabled'] });
+}
+
+/** Local images in rendered Markdown: relative ones resolve against baseDir, absolute C:/ ones become file:/// URLs. */
+export function fixImages(el: HTMLElement, baseDir: string): void {
+  for (const img of el.querySelectorAll('img')) {
+    const src = img.getAttribute('src') ?? '';
+    if (src && !/^(https?:|data:|file:)/i.test(src)) img.src = 'file:///' + joinPath(baseDir, decodeURI(src)).replace(/\\/g, '/');
+  }
+}
+
+/**
+ * A click in rendered Markdown outside the viewer: http(s) to his browser, .md files to the viewer (openMd), other files to their
+ * default program. Returns true when the click was a link.
+ */
+export function markdownLinkClick(e: MouseEvent, api: ViewerApi, say: (m: string) => void, baseDir: string, openMd: (abs: string) => void): boolean {
+  const a = (e.target as HTMLElement).closest('a');
+  if (!a) return false;
+  e.preventDefault();
+  const href = a.getAttribute('href') ?? '';
+  if (!href || href.startsWith('#')) return true;
+  if (/^https?:/i.test(href)) { void api.openUrl(href); return true; }
+  if (/^file:/i.test(href)) { void api.openPath(decodeURI(href.replace(/^file:\/*/i, ''))); return true; }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(href) && !/^[A-Za-z]:[\\/]/.test(href)) return true;
+  const target = joinPath(baseDir, decodeURI(href.replace(/[#?].*$/, '')));
+  void api.resolvePaths(null, [target]).then(([r]) => {
+    if (!r) { say(`Not found: ${target}`); return; }
+    if (!r.dir && isMd(r.abs) && !e.ctrlKey) openMd(r.abs);
+    else void api.openPath(r.abs).then((why) => { if (why) say(`Could not open ${r.abs}: ${why}.`); });
+  });
+  return true;
+}
+
 export class MdViewer {
   readonly el: HTMLElement;
   private body: HTMLElement;

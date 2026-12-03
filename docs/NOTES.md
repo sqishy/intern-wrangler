@@ -589,3 +589,23 @@ and the most recently active of them are kept). Checked on his machine (read-onl
   follow as before. Agent rule 1 now says such a message is his reply to that ticket: act on it and `close` it by id when it settles
   the question. Live: a test session asked "Fruit to buy" with `ask`; "pear please" sent from the pane arrived as
   `[Re your question "Fruit to buy" (t-mx6s8qnj-5165)] pear please`, and the session closed exactly that ticket (closed_by agent).
+
+## Reports tab: status reports (his idea, checked live 2026-12-03)
+
+- Top tab between Queue and Resources. "Ask for updates" (every running session, or one of his tags) makes a round
+  `~/.claude/fleet/reports/<r-id>/round.json` (`{id, created, tag, asked: [{session_id, name, address, delivery: sending|sent|failed,
+  detail}], skipped: [{session_id, name, why}], deadline, compile: {state: waiting|compiling|done|failed, at, detail}}`, written by the
+  app only) and the postman sends each asked session `[Status report <r-id>] ...` (3 postman runs at a time).
+- Only sessions hosted in the app are asked (others have no fleet tools; listed as "Not asked"). His choices: **1a** the request
+  arrives as a SendMessage, so a busy session gets it when its turn ends (nothing is interrupted); **2b** free Markdown replies that one
+  agent compiles. He also asked for links to images and artifacts: the `report` tool takes `links: [{label, target}]`.
+- A session answers with the fleet tool `report(round?, text, links?)` → `reports/<r-id>/<session id>.json`; again replaces it.
+  Without `round` it answers the newest round that asked it.
+- Compiling: when every *delivered* request has a reply, or 15 min after the start (checked on snapshots and every 30 s), or on
+  "Compile now", one `claude -p --model haiku --tools ""` (postman folder, no session saved) writes `report.md`. A round left
+  "compiling" by a quit app goes back to waiting on the next start.
+- Gotcha: Haiku drops backslashes from Windows paths (`C:\Users\...\rails.png` came back as `C:UsersmePicturesails.png`), so
+  link targets go to it with forward slashes, and targets with spaces get `<...>` afterwards (`tidyReport`).
+- The tab renders the report and each reply with the markdown viewer's renderer (`renderMarkdown`, `fixImages`,
+  `markdownLinkClick` from `mdViewer.ts`): web links to his browser, .md files to the viewer, other files to their program; image
+  links in a reply show as thumbnails. Live check (dev app, one test session): asked → reply 1 min later → compiled page and the card.

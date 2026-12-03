@@ -6,6 +6,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { fromGitBash } from '../core/links';
 import { post } from './postman';
+import { checkRounds, compileRound, startRound } from './statusReport';
 import { frequentFolders } from './frequentFolders';
 import { markStutter } from './stutterMark';
 import { autoNameFolder, firstPrompt, suggestName } from './autoName';
@@ -263,6 +264,7 @@ app.whenReady().then(async () => {
       if (s.status === 'ended' && (involved.has(s.sessionId) || s.waitsOn)) releaseEnded(s.sessionId, s.title ?? s.project);
     }
     signalNewTickets(snap, initial);
+    if (snap.reports.slice(0, 3).some((r) => r.compile.state !== 'done' && r.compile.state !== 'failed')) checkRounds(fleetDir(), app.getPath('userData'), logToUi);
     win?.webContents.send('fleet:snapshot', snap);
   });
   watcher.on('warn', (m) => console.warn(m));
@@ -376,6 +378,16 @@ app.whenReady().then(async () => {
     return true;
   });
   // A message from him to a session (Forward / Tell the sender in the Messages tab), delivered by the postman.
+  // Status reports (src/main/statusReport.ts); the deadline is checked twice a minute even when nothing else changes.
+  ipcMain.handle('report:start', (_e, tag: string | null) => {
+    if (!lastSnapshot) return null;
+    const hosted = new Set(ptys.list().filter((t) => t.alive).map((t) => t.sessionId));
+    const r = startRound({ fleetDir: fleetDir(), userData: app.getPath('userData'), snap: lastSnapshot, hosted, log: logToUi }, tag);
+    watcher.rescan();
+    return r;
+  });
+  ipcMain.handle('report:compile', (_e, roundId: string) => compileRound(fleetDir(), app.getPath('userData'), roundId, logToUi));
+  setInterval(() => checkRounds(fleetDir(), app.getPath('userData'), logToUi), 30_000);
   ipcMain.handle('msg:post', (_e, to: string, text: string) => post(app.getPath('userData'), to, text));
   // Free a resource whose holder is stuck: it goes to the next in line.
   ipcMain.handle('resource:free', (_e, resource: string) => {

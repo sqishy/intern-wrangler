@@ -122,7 +122,7 @@ describe('tickets', () => {
 
 describe('MCP tools', () => {
   it('lists the six tools', () => {
-    expect(TOOLS.map((t) => t.name)).toEqual(['ask', 'close', 'rename', 'who', 'wait_for', 'done_waiting', 'lock', 'unlock']);
+    expect(TOOLS.map((t) => t.name)).toEqual(['ask', 'close', 'rename', 'who', 'wait_for', 'done_waiting', 'lock', 'unlock', 'report']);
   });
   it('lock answers granted, or a place in line with the await command', () => {
     expect(callTool('lock', { resource: 'gradle', doing: 'tests' }, 'A', dir).content[0].text).toMatch(/^Granted/);
@@ -156,7 +156,7 @@ describe('the built server and CLI', () => {
     const replies = r.stdout.trim().split('\n').map((l) => JSON.parse(l));
     expect(replies.map((x) => x.id)).toEqual([1, 2, 3, 4]);
     expect(replies[0].result.protocolVersion).toBe('2025-06-18');
-    expect(replies[1].result.tools).toHaveLength(8);
+    expect(replies[1].result.tools).toHaveLength(9);
     expect(replies[2].result.content[0].text).toMatch(/^Granted/);
     expect(replies[3].error.code).toBe(-32601);
     expect(readLock(dir, 'server')!.holder).toBe('S1');

@@ -14,12 +14,6 @@ Open work only, in the format of docs/TODO-FORMAT.md (the Queue tab reads it). F
 - [ ] Decide whether the Status column shows subagent transcripts [waits: user]
   `<session>/subagents/*.jsonl` only feed "Subagents working (n)" and the Queue tab's nested teammate tasks now.
 
-## Status report tab
-
-- [ ] Status report: ask every running session (or one tag) for an update, compile the replies into one page [doing: Status report tab]
-  Its own top tab between Queue and Resources. Requests go out through the postman (SendMessage); replies come back
-  through a new fleet tool; one compiling agent lays them out. Design choices wait on his answer.
-
 ## Sessions outside the app
 
 - [ ] Answer permission prompts of sessions outside the app [parked]

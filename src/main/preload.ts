@@ -32,6 +32,8 @@ contextBridge.exposeInMainWorld('ide', {
   mdWatch: (abs: string | null) => ipcRenderer.send('md:watch', abs),
   onMdChanged: on('md:changed'),
   showInFolder: (abs: string) => ipcRenderer.invoke('path:showInFolder', abs),
+  startReport: (tag: string | null) => ipcRenderer.invoke('report:start', tag),
+  compileReport: (roundId: string) => ipcRenderer.invoke('report:compile', roundId),
   postMessage: (to: string, text: string) => ipcRenderer.invoke('msg:post', to, text),
   suggestName: (sessionId: string) => ipcRenderer.invoke('session:suggestName', sessionId),
   savePasted: (sessionId: string, images: { type: string; data: Uint8Array }[]) => ipcRenderer.invoke('pasted:save', sessionId, images),

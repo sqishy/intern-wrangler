@@ -1,11 +1,12 @@
 // The fleet MCP server: one per session, over stdio (newline-delimited JSON-RPC 2.0).
 // Started by Claude Code from the --mcp-config the app writes for each hosted tab:  node out/fleet/mcp.js --session <id>
-// Tools: ask, close, rename, who, wait_for, done_waiting, lock, unlock. Rules for agents: docs/agent-rules.md.
+// Tools: ask, close, rename, who, wait_for, done_waiting, lock, unlock, report. Rules for agents: docs/agent-rules.md.
 import * as path from 'node:path';
 import * as readline from 'node:readline';
 import { readClaudeSessions } from '../core/claudeSessions';
 import {
-  cleanName, clearWait, closeTickets, createTicket, fleetDir, hasTag, lock, setName, readRoster, setWait, unlock, type TicketKind,
+  cleanName, clearWait, closeTickets, createTicket, fleetDir, hasTag, lock, setName, readRoster, roundFor, setWait, unlock, writeReply,
+  type ReportLink, type TicketKind,
 } from './store';
 
 const arg = (name: string) => { const i = process.argv.indexOf(`--${name}`); return i >= 0 ? process.argv[i + 1] : undefined; };
@@ -66,6 +67,22 @@ export const TOOLS = [
     name: 'unlock',
     description: 'Let go of a resource you hold (the next in line gets it at once), or leave its line.',
     inputSchema: { type: 'object', properties: { resource: { type: 'string' } }, required: ['resource'] },
+  },
+  {
+    name: 'report',
+    description: "Answer the user's status report request (\"[Status report r-...]\"): a short update in Markdown, written for him. Say what you finished, what you are doing now, what comes next, and anything stuck or waiting on him or on another session. Put images, screenshots, artifacts, docs and files worth looking at in `links` (full paths or URLs). Calling it again replaces your earlier reply.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        round: { type: 'string', description: 'The round id from the request, e.g. "r-mx8a1b2c-9f3e" (optional: the newest round that asked you)' },
+        text: { type: 'string', description: 'The update, in Markdown, a few lines to a short paragraph or list' },
+        links: {
+          type: 'array', description: 'Images, artifacts, files or pages to show with it',
+          items: { type: 'object', properties: { label: { type: 'string' }, target: { type: 'string', description: 'Absolute path (C:/...) or URL' } }, required: ['target'] },
+        },
+      },
+      required: ['text'],
+    },
   },
 ];
 
@@ -130,6 +147,18 @@ export function callTool(name: string, a: Record<string, unknown>, session = SES
       const r = unlock(dir, s('resource'), session);
       if (!r.released) return text(`You neither hold "${s('resource')}" nor wait for it.`);
       return text(r.next ? `Released. It went to session ${r.next}, next in line.` : 'Released. Nobody was waiting.');
+    }
+    case 'report': {
+      if (!s('text')) return text('report needs text.', true);
+      const r = roundFor(dir, session, s('round') || undefined);
+      if (!r) return text(s('round') ? `No status report round ${s('round')}.` : 'No status report asked you; nothing to answer.', true);
+      const links: ReportLink[] = (Array.isArray(a.links) ? a.links : []).map((l): ReportLink | null => {
+        if (typeof l === 'string') return l.trim() ? { label: '', target: l.trim() } : null;
+        const o = l as { label?: unknown; target?: unknown };
+        return typeof o?.target === 'string' && o.target.trim() ? { label: typeof o.label === 'string' ? o.label.trim() : '', target: o.target.trim() } : null;
+      }).filter((x): x is ReportLink => x !== null).slice(0, 30);
+      writeReply(dir, r.id, { session_id: session, at: Date.now(), text: s('text').slice(0, 20_000), links });
+      return text(`Sent to round ${r.id}. Carry on with your work.`);
     }
     default:
       return text(`Unknown tool ${name}.`, true);

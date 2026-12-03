@@ -297,3 +297,28 @@ button, input { font-family: inherit; }
 .hljs-type, .hljs-title.class_ { color: #bcbec4; font-weight: 600; }
 .hljs-meta, .hljs-tag { color: #b3ae60; } .hljs-name { color: #d5b778; }
 .hljs-deletion { color: #f75464; } .hljs-emphasis { font-style: italic; } .hljs-strong { font-weight: 700; }
+
+/* Reports tab (status reports) */
+.rp-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; }
+.rp-ask { display: flex; gap: 8px; align-items: center; }
+.rp-ask select, .rp-status button, .rp-ask button { min-height: 32px; padding: 0 12px; border-radius: 6px; border: 1px solid #4b5059; background: var(--chip); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.rp-ask button.primary { border: 0; background: var(--amber); color: #1a1204; font-weight: 700; }
+.rp-ask button:disabled, .rp-status button:disabled { opacity: .5; cursor: default; }
+.rp-rounds { display: flex; flex-wrap: wrap; gap: 6px; margin-top: -12px; }
+.rp-round { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: none; color: var(--muted); font-size: 12px; cursor: pointer; }
+.rp-round.on { background: var(--sel); color: var(--text); border-color: #4b5059; }
+.rp-status { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 10px 14px; border-radius: 10px; background: var(--bar); border: 1px solid var(--line); font-size: 13px; }
+.rp-status button { margin-left: auto; }
+.rp-report { padding: 6px 22px 14px; border-radius: 10px; background: var(--bar); border: 1px solid var(--line); }
+.rp-md { padding: 0; max-width: none; font-size: 13.5px; }
+.rp-md img { max-width: 100%; max-height: 360px; border-radius: 6px; }
+.rp-card .rp-md { padding: 4px 4px 0; }
+.rp-card .rp-md > :first-child { margin-top: 4px; }
+.rp-grid { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
+.rp-links { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 4px 2px; border-top: 1px solid var(--line); margin-top: 6px; }
+.rp-link { color: var(--blue); font-size: 12px; text-decoration: none; overflow-wrap: anywhere; }
+.rp-link:hover { text-decoration: underline; }
+.rp-thumb { display: flex; flex-direction: column; gap: 3px; width: 140px; }
+.rp-thumb img { width: 140px; height: 96px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); background: var(--term); }
+.rp-thumb span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-skipped { font-size: 12px; margin: -12px 0 0; }

@@ -30,3 +30,6 @@ what you need. Keep to these rules.
    start a task in it, add `[doing: <your name>]` (your messaging name, as `who` shows it) to its line; remove the tag when you stop;
    delete the whole task when it is done. Areas are `## ` headings, tasks are `- [ ] Title [tags]` lines with details indented two
    spaces under them; nothing else at column 0. His Queue tab shows each repo's list and counts the lines that break the format.
+9. **Status reports.** A message starting `[Status report r-...]` is the user asking every session for an update. Finish the step you
+   are on, then call the fleet tool `report` with that round: what you finished, what you are doing, what is next, anything stuck or
+   waiting on him, in short Markdown, with images, artifacts and files worth seeing in `links` (full paths or URLs). Then carry on.

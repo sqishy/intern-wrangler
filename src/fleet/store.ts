@@ -317,3 +317,80 @@ export function clearWait(dir: string, sessionId: string, only?: { type: 'resour
 }
 
 export function listWaits(dir: string): WaitFile[] { return readAll<WaitFile>(path.join(dir, 'waits')); }
+
+// ---------- status reports (the Reports tab) ----------
+// reports/<round id>/round.json: who was asked and the compile state (written by the app only);
+// reports/<round id>/<session id>.json: one session's reply (written by its `report` tool); reports/<round id>/report.md: the compiled page.
+
+export interface ReportLink { label: string; target: string }
+export interface ReportReply { session_id: string; at: number; text: string; links: ReportLink[] }
+export interface RoundAsked { session_id: string; name: string; address: string; delivery: 'sending' | 'sent' | 'failed'; detail: string }
+export interface RoundFile {
+  id: string;
+  created: number;
+  tag: string | null;
+  asked: RoundAsked[];
+  /** Running sessions not asked, and why (e.g. outside the app: no fleet tools). */
+  skipped: { session_id: string; name: string; why: string }[];
+  /** After this the report is compiled from the replies that are in. */
+  deadline: number;
+  compile: { state: 'waiting' | 'compiling' | 'done' | 'failed'; at?: number; detail?: string };
+}
+export interface RoundView extends RoundFile { replies: ReportReply[]; report: string | null }
+
+export function newRoundId(): string { return `r-${Date.now().toString(36)}-${randomBytes(2).toString('hex')}`; }
+
+function roundDir(dir: string, id: string): string {
+  if (!/^r-[a-z0-9-]+$/.test(id)) throw new Error(`fleet: bad round id ${id}`);
+  const d = path.join(dir, 'reports', id);
+  fs.mkdirSync(d, { recursive: true });
+  return d;
+}
+
+export function writeRound(dir: string, r: RoundFile): void { writeJson(path.join(roundDir(dir, r.id), 'round.json'), r); }
+export function readRound(dir: string, id: string): RoundFile | null {
+  try { return readJson<RoundFile>(path.join(roundDir(dir, id), 'round.json')); } catch { return null; }
+}
+
+/** Round ids, newest first. */
+export function listRoundIds(dir: string): string[] {
+  let names: string[];
+  try { names = fs.readdirSync(path.join(dir, 'reports')); } catch { return []; }
+  const ids = names.filter((n) => /^r-[a-z0-9-]+$/.test(n));
+  const created = (id: string) => parseInt(id.split('-')[1], 36) || 0;
+  return ids.sort((a, b) => created(b) - created(a));
+}
+
+export function writeReply(dir: string, roundId: string, reply: ReportReply): void {
+  writeJson(path.join(roundDir(dir, roundId), `${reply.session_id}.json`), reply);
+}
+
+export function writeReport(dir: string, roundId: string, markdown: string): void {
+  const f = path.join(roundDir(dir, roundId), 'report.md');
+  const tmp = `${f}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, markdown);
+  fs.renameSync(tmp, f);
+}
+
+export function readRoundView(dir: string, id: string): RoundView | null {
+  const r = readRound(dir, id);
+  if (!r) return null;
+  const d = path.join(dir, 'reports', id);
+  let names: string[] = [];
+  try { names = fs.readdirSync(d); } catch { /* */ }
+  const replies = names.filter((n) => n.endsWith('.json') && n !== 'round.json').map((n) => readJson<ReportReply>(path.join(d, n)))
+    .filter((x): x is ReportReply => !!x && typeof x.text === 'string').sort((a, b) => a.at - b.at);
+  let report: string | null = null;
+  try { report = fs.readFileSync(path.join(d, 'report.md'), 'utf8'); } catch { /* not yet */ }
+  return { ...r, replies, report };
+}
+
+/** The round a session should answer: the given id, else the newest round that asked it. */
+export function roundFor(dir: string, sessionId: string, id?: string): RoundFile | null {
+  if (id) return readRound(dir, id);
+  for (const rid of listRoundIds(dir).slice(0, 20)) {
+    const r = readRound(dir, rid);
+    if (r?.asked.some((a) => a.session_id === sessionId)) return r;
+  }
+  return null;
+}

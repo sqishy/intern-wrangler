@@ -2,12 +2,13 @@
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebglAddon } from '@xterm/addon-webgl';
-import { MdViewer, type ViewerApi } from './mdViewer';
+import { MdViewer, fixImages, markdownLinkClick, renderMarkdown, type ViewerApi } from './mdViewer';
 import { linkifyText, linksForRow, readingsForRow, registerTerminalLinks, type LinkApi } from './termLinks';
 import { TERMINAL_OPTIONS, TERMINAL_THEME, loadTerminalFont } from './termTheme';
 import type { Snapshot, SessionView } from '../core/fleetWatcher';
 import type { FeedItem } from '../core/messages';
 import type { RepoTodo } from '../core/repoTodos';
+import type { RoundFile } from '../fleet/store';
 import type { Ticket } from '../core/transcript';
 import { formatContext, formatReset, type ContextUse, type Level } from '../core/usage';
 import { isRunning } from '../core/transcript';
@@ -42,6 +43,8 @@ interface IdeApi extends LinkApi, ViewerApi {
   rename(sessionId: string, name: string): Promise<boolean>;
   nameSynced(sessionId: string, name: string): Promise<boolean>;
   postMessage(to: string, text: string): Promise<{ ok: boolean; detail: string }>;
+  startReport(tag: string | null): Promise<RoundFile | null>;
+  compileReport(roundId: string): Promise<boolean>;
   setTags(sessionId: string, tags: string[]): Promise<string[]>;
   setOrder(order: string[]): Promise<boolean>;
   frequentFolders(): Promise<{ cwd: string; days: number; last: number }[]>;
@@ -87,7 +90,7 @@ const KIND_LABEL: Record<string, string> = { decision: 'Decision', permission: '
 // ---------- state ----------
 interface Tab { id: string; sessionId: string; cwd: string; started: number; alive: boolean; term: Terminal; fit: FitAddon; pane: HTMLDivElement; renderer: 'webgl' | 'dom'; gl: WebglAddon | null; glFailed: boolean }
 const tabs = new Map<string, Tab>();
-let snap: Snapshot = { at: Date.now(), sessions: [], tickets: [], limits: [], chains: [], resources: [], names: [], messages: [], order: null, repos: [] };
+let snap: Snapshot = { at: Date.now(), sessions: [], tickets: [], limits: [], chains: [], resources: [], names: [], messages: [], order: null, repos: [], reports: [] };
 let selected: { kind: 'tab'; id: string } | { kind: 'external'; sessionId: string } | { kind: 'viewer' } | null = null;
 let openTicket: string | null = null; // sessionId of the ticket shown in the question pane
 let defaults = { cwd: '', renderer: 'webgl' };
@@ -1171,7 +1174,7 @@ function setupSplitter(): void {
 }
 
 // ---------- Resources tab (was Queue; renamed by him 2026-12-02) ----------
-let view: 'work' | 'queue' | 'msgs' | 'work-q' = 'work';
+let view: 'work' | 'queue' | 'msgs' | 'work-q' | 'reports' = 'work';
 
 function waitText(w: NonNullable<SessionView['waitsOn']>): string {
   if (w.type === 'resource') {
@@ -1297,6 +1300,129 @@ function repoSection(repo: RepoTodo, running: Row[]): HTMLElement {
     sec.append(list);
   }
   return sec;
+}
+
+// ---------- Reports tab (status reports; between Queue and Resources, his idea 2026-12-03) ----------
+// "Ask for updates" sends every running session in the app (or one tag) a request through the postman; each answers with the fleet
+// `report` tool; the main process compiles the replies into one page (src/main/statusReport.ts). Shown: the compiled report, then each
+// session's own reply with its images and links.
+let reportSig = '';
+let reportShown: string | null = null; // round id; null = the newest
+let reportTag = '';
+const IMAGE_RE = /\.(png|jpe?g|gif|webp|svg|bmp)$/i;
+const fileUrl = (p: string) => 'file:///' + p.replace(/\\/g, '/').replace(/^\/+/, '').split('/').map((x, i) => (i === 0 && /^[A-Za-z]:$/.test(x) ? x : encodeURIComponent(x))).join('/');
+
+function mdBlock(text: string, baseDir: string): HTMLElement {
+  const el = h('div', { class: 'md-body rp-md' });
+  el.innerHTML = renderMarkdown(text);
+  fixImages(el, baseDir);
+  el.addEventListener('click', (e) => { markdownLinkClick(e, ide, logSent, baseDir, openMarkdown); });
+  return el;
+}
+
+function reportLinks(links: { label: string; target: string }[], baseDir: string): HTMLElement | null {
+  if (!links.length) return null;
+  const box = h('div', { class: 'rp-links' });
+  for (const l of links) {
+    const isUrl = /^https?:/i.test(l.target);
+    const label = l.label || (isUrl ? l.target.replace(/^https?:\/\//, '') : l.target.split(/[\\/]/).pop() ?? l.target);
+    const a = h('a', { href: isUrl ? l.target : l.target.replace(/\\/g, '/'), class: 'rp-link', title: l.target });
+    if (!isUrl && IMAGE_RE.test(l.target)) {
+      const img = h('img', { src: fileUrl(l.target), alt: label, loading: 'lazy' });
+      a.classList.add('rp-thumb');
+      a.append(img, h('span', {}, label));
+    } else a.append(isUrl ? '↗ ' : '📄 ', label);
+    box.append(a);
+  }
+  box.addEventListener('click', (e) => { markdownLinkClick(e, ide, logSent, baseDir, openMarkdown); });
+  return box;
+}
+
+function renderReports(now: number): void {
+  const latest = snap.reports[0];
+  const badge = $('reports-badge');
+  const open = latest && (latest.compile.state === 'waiting' || latest.compile.state === 'compiling');
+  badge.hidden = !open;
+  if (open) badge.textContent = `${latest.replies.length}/${latest.asked.filter((a) => a.delivery !== 'failed').length}`;
+  const box = $('reports-view');
+  box.hidden = view !== 'reports';
+  if (view !== 'reports') return;
+  const running = applyOrder(rows()).filter((r) => r.running && r.view);
+  const tags = allTags(running);
+  if (reportTag && !tags.some((t) => tagKey(t) === tagKey(reportTag))) reportTag = '';
+  const round = snap.reports.find((r) => r.id === reportShown) ?? latest;
+  const minute = Math.floor(now / 60_000);
+  const sig = JSON.stringify([snap.reports.map((r) => [r.id, r.asked, r.compile, r.replies.map((x) => x.at), r.report?.length]), reportShown, reportTag, tags, running.length, minute]);
+  if (sig === reportSig) return;
+  reportSig = sig;
+  const hm = (ms: number) => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+
+  // Asking
+  const sel = h('select', { id: 'rp-tag', 'aria-label': 'Who to ask' }, h('option', { value: '' }, 'Every running session'),
+    ...tags.map((t) => h('option', { value: t }, `Tag: ${t}`))) as HTMLSelectElement;
+  sel.value = reportTag;
+  sel.onchange = () => { reportTag = sel.value; reportSig = ''; render(); };
+  const go = h('button', { type: 'button', class: 'primary' }, 'Ask for updates') as HTMLButtonElement;
+  go.onclick = async () => {
+    go.disabled = true;
+    const r = await ide.startReport(reportTag || null);
+    if (r) { reportShown = r.id; logSent(`Status report: asked ${r.asked.length} session${r.asked.length === 1 ? '' : 's'}${r.skipped.length ? ` (${r.skipped.length} not asked)` : ''}.`); }
+    reportSig = ''; render();
+  };
+  const head = h('div', { class: 'rp-head' },
+    h('div', {}, h('h2', {}, 'Status reports'), h('p', { class: 'lead' }, 'Asks each session in the app for an update. A busy session answers when it finishes the step it is on. When every reply is in (or after 15 minutes) they are compiled into one page.')),
+    h('div', { class: 'rp-ask' }, sel, go));
+
+  // Earlier rounds
+  const hist = snap.reports.length > 1 ? h('div', { class: 'rp-rounds', role: 'tablist', 'aria-label': 'Reports' }, ...snap.reports.map((r) => {
+    const on = r.id === round?.id;
+    const b = h('button', { type: 'button', role: 'tab', class: 'rp-round' + (on ? ' on' : ''), 'aria-selected': String(on) },
+      `${new Date(r.created).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} ${hm(r.created)}${r.tag ? ` · ${r.tag}` : ''} · ${r.replies.length}/${r.asked.length}`);
+    b.onclick = () => { reportShown = r.id === latest?.id ? null : r.id; reportSig = ''; render(); };
+    return b;
+  })) : null;
+
+  if (!round) {
+    box.replaceChildren(head, h('p', { class: 'empty' }, running.length ? 'No report yet. Ask for updates to start one.' : 'No session is running.'));
+    return;
+  }
+
+  // State of the round
+  const replied = new Map(round.replies.map((x) => [x.session_id, x]));
+  const failed = round.asked.filter((a) => a.delivery === 'failed').length;
+  const sending = round.asked.filter((a) => a.delivery === 'sending').length;
+  const stateText = round.compile.state === 'compiling' ? 'Compiling the report…'
+    : round.compile.state === 'done' ? `Compiled ${hm(round.compile.at ?? round.created)}`
+    : round.compile.state === 'failed' ? `Not compiled: ${round.compile.detail ?? 'failed'}`
+    : now > round.deadline ? 'Compiling soon' : `Compiles when all have replied, or at ${hm(round.deadline)}`;
+  const bits = [`${round.asked.length} asked`, `${round.replies.length} replied`, sending ? `${sending} being sent` : '', failed ? `${failed} not reachable` : ''].filter(Boolean).join(' · ');
+  const compile = h('button', { type: 'button' }, round.compile.state === 'done' ? 'Compile again' : 'Compile now') as HTMLButtonElement;
+  compile.disabled = round.compile.state === 'compiling' || !round.replies.length;
+  compile.title = round.replies.length ? 'Compile the replies that are in now' : 'No replies yet';
+  compile.onclick = async () => { compile.disabled = true; await ide.compileReport(round.id); };
+  const status = h('div', { class: 'rp-status' }, h('span', {}, bits), h('span', { class: 'muted' }, stateText), compile);
+
+  const report = round.report ? h('section', { class: 'rp-report', 'aria-label': 'Compiled report' }, mdBlock(round.report, '')) : null;
+
+  // Each session's own reply
+  const cards = round.asked.map((a) => {
+    const r = replied.get(a.session_id);
+    const v = snap.sessions.find((s) => s.sessionId === a.session_id);
+    const label = r ? `replied ${hm(r.at)}` : a.delivery === 'failed' ? 'not reachable' : a.delivery === 'sending' ? 'sending…' : 'waiting for a reply';
+    const color = r ? '#4ec98a' : a.delivery === 'failed' ? '#e06c9f' : '#9ba1aa';
+    const name = h('button', { type: 'button', class: 'wq-head', title: 'Open this session' }, dot(color), h('span', { class: 'wq-name' }, v ? displayName(v) : a.name), h('span', { class: 'wq-state' }, label));
+    name.onclick = () => goToSession(a.session_id);
+    const card = h('section', { class: 'wq-col rp-card', 'aria-label': a.name }, name);
+    if (r) { card.append(mdBlock(r.text, v?.cwd ?? '')); const l = reportLinks(r.links, v?.cwd ?? ''); if (l) card.append(l); }
+    else if (a.delivery === 'failed') card.append(h('p', { class: 'wq-empty', title: a.detail }, a.detail || 'The postman could not deliver the request.'));
+    return card;
+  });
+  const skipped = round.skipped.length ? h('p', { class: 'rp-skipped muted' }, 'Not asked: ' + round.skipped.map((s) => `${s.name} (${s.why})`).join('; ')) : null;
+
+  box.replaceChildren(head, ...[hist, status, report,
+    h('h3', { class: 'wq-group' }, 'Replies'),
+    cards.length ? h('div', { class: 'wq-grid rp-grid' }, ...cards) : h('p', { class: 'empty' }, 'Nobody was asked: no running session in the app.'),
+    skipped].filter((x): x is HTMLElement => x !== null));
 }
 
 // ---------- Messages tab ----------
@@ -1430,13 +1556,14 @@ function renderQueue(now: number): void {
   const badge = $('queue-badge');
   badge.hidden = blockedN === 0;
   badge.textContent = `${blockedN} blocked`;
-  for (const v of ['work', 'queue', 'msgs', 'work-q'] as const) {
+  for (const v of ['work', 'queue', 'msgs', 'work-q', 'reports'] as const) {
     $(`view-${v}`).classList.toggle('on', view === v);
     $(`view-${v}`).setAttribute('aria-selected', String(view === v));
   }
   $('work-view').hidden = view !== 'work';
   renderMessages(now);
   renderWorkQueue();
+  renderReports(now);
   const q = $('queue-view');
   q.hidden = view !== 'queue';
   if (view !== 'queue') return;
@@ -1580,6 +1707,7 @@ async function main(): Promise<void> {
   $('view-queue').onclick = () => { view = 'queue'; render(); };
   $('view-msgs').onclick = () => { view = 'msgs'; render(); };
   $('view-work-q').onclick = () => { view = 'work-q'; render(); };
+  $('view-reports').onclick = () => { view = 'reports'; render(); };
 
   ide.onSnapshot((s) => { snap = s; render(); if (!recent.hidden) renderRecent(); autoNameSessions(); syncNames(); });
   setInterval(syncNames, 3000); // an idle moment can come without a new snapshot (he clears his draft)

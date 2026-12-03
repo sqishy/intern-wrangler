@@ -9,7 +9,7 @@ import {
   applyHookEvent, applyRawLine, deriveStatus, newSession, sameEvent, ticketFor,
   type HookEvent, type Liveness, type SessionState, type Status, type Ticket,
 } from './transcript';
-import { clearName, writeJson, listIgnored, listLocks, listNames, listTags, readOrder, listTickets, listWaits, type LockFile, type NameFile, type TicketFile, type WaitFile } from '../fleet/store';
+import { clearName, writeJson, listIgnored, listLocks, listNames, listRoundIds, listTags, readOrder, readRoundView, listTickets, listWaits, type LockFile, type RoundView, type NameFile, type TicketFile, type WaitFile } from '../fleet/store';
 import { accountForUnknown } from './liveness';
 import { countWorkingSubagents } from './subagents';
 import { readClaudeSessions } from './claudeSessions';
@@ -112,7 +112,9 @@ export interface Snapshot { at: number; sessions: SessionView[]; tickets: Ticket
   /** His Status order (session ids, top first); null before it was ever written. */
   order: string[] | null;
   /** The repos running sessions work in, with their TODO.md (docs/TODO-FORMAT.md), in the order first seen. */
-  repos: RepoTodo[] }
+  repos: RepoTodo[];
+  /** Status report rounds (the Reports tab), newest first, at most 10. */
+  reports: RoundView[] }
 
 interface Tracked { state: SessionState; tailer: LineTailer; slug: string }
 
@@ -147,6 +149,7 @@ export class FleetWatcher extends EventEmitter {
   private tags = new Map<string, string[]>(); // by session id
   private order: string[] | null = null;
   private ignored = new Set<string>();
+  private reports: RoundView[] = [];
   private lastSnapshotKey = '';
 
   constructor(readonly opts: WatcherOptions = defaultWatcherOptions()) {
@@ -210,7 +213,8 @@ export class FleetWatcher extends EventEmitter {
       fs.mkdirSync(this.opts.fleetDir, { recursive: true });
       this.stateWatcher = fs.watch(this.opts.fleetDir, { recursive: true }, (_ev, name) => {
         const rel = name?.toString() ?? '';
-        if (rel === (this.opts.orderFile ?? 'order.json') || /^(tickets|locks|waits|names|tags|ignored)[\\/][^.].*\.json$/.test(rel)) { this.stateDirty = true; this.schedule(); }
+        if (rel === (this.opts.orderFile ?? 'order.json') || /^(tickets|locks|waits|names|tags|ignored)[\\/][^.].*\.json$/.test(rel) ||
+          /^reports[\\/]r-[^\\/]+[\\/][^.\\/][^\\/]*\.(json|md)$/.test(rel)) { this.stateDirty = true; this.schedule(); }
       });
     } catch {
       this.stateWatcher = null;
@@ -225,6 +229,7 @@ export class FleetWatcher extends EventEmitter {
     this.tags = new Map(listTags(this.opts.fleetDir).map((t) => [t.session_id, t.tags]));
     this.order = readOrder(this.opts.fleetDir, this.opts.orderFile);
     this.ignored = new Set(listIgnored(this.opts.fleetDir));
+    this.reports = listRoundIds(this.opts.fleetDir).slice(0, 10).map((id) => readRoundView(this.opts.fleetDir, id)).filter((r): r is RoundView => r !== null);
   }
 
   private watchStatus(): void {
@@ -446,7 +451,7 @@ export class FleetWatcher extends EventEmitter {
     for (const v of sessions) if (q.blocked.has(v.sessionId) && v.status !== 'ended') v.status = 'blocked';
     return { at: now, sessions, tickets, limits: accountLimits(this.statusSnaps.values(), now), chains: q.chains, resources: q.resources,
       names: this.names.map((n) => ({ sessionId: n.session_id, name: n.name, pending: n.claude === 'pending' })),
-      messages: this.feed(sessions), order: this.order, repos: this.repos(sessions) };
+      messages: this.feed(sessions), order: this.order, repos: this.repos(sessions), reports: this.reports };
   }
 
   /**
@@ -512,7 +517,7 @@ export class FleetWatcher extends EventEmitter {
     // Skip identical snapshots (ignoring time) so the renderer only redraws on change; a forced publish
     // still goes out so "since" labels and the stalled clock move.
     const key = JSON.stringify(snap.sessions.map((s) => [s.sessionId, s.status, s.subagents, s.address, s.tags, s.tasks, s.liveness, s.lastActivity, s.title, s.currentTool, s.context?.tokens, s.context?.pct])) +
-      JSON.stringify(snap.tickets.map((t) => [t.key, t.kind, t.since])) + JSON.stringify(snap.limits) + JSON.stringify(snap.names) + JSON.stringify(snap.order) + JSON.stringify(snap.repos.map((r) => [r.root, r.mtime])) + JSON.stringify(snap.messages.map((m) => [m.key, m.status, m.flags.length, !!m.ignored])) +
+      JSON.stringify(snap.tickets.map((t) => [t.key, t.kind, t.since])) + JSON.stringify(snap.limits) + JSON.stringify(snap.names) + JSON.stringify(snap.order) + JSON.stringify(snap.repos.map((r) => [r.root, r.mtime])) + JSON.stringify(snap.reports.map((r) => [r.id, r.asked.map((a) => a.delivery), r.compile, r.replies.map((x) => x.at), r.report?.length])) + JSON.stringify(snap.messages.map((m) => [m.key, m.status, m.flags.length, !!m.ignored])) +
       JSON.stringify(snap.chains.map((c) => [c.from, c.verdict, c.steps.length])) + JSON.stringify(snap.resources.map((r) => [r.key, r.holderId, r.queue.length, r.stuck]));
     if (!force && key === this.lastSnapshotKey) return;
     const prev = this.lastSnapshotKey;

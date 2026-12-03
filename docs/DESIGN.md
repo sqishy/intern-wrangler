@@ -21,6 +21,10 @@ Two top-level tabs.
 **Queue:** who-waits-on-whom chains followed to the root (Blocked when the root waits on the user, has stalled, or
 the chain loops), and resource cards (holder, what it is doing, who is in line).
 
+**Reports** (added 2026-12-03, between Queue and Resources): ask every session in the app (or one tag) for a status update; each
+answers with the fleet `report` tool (Markdown + links to images, artifacts, files); one Haiku run compiles the replies into one page
+(Needs you / Stuck / Moving / Sessions). Details: docs/NOTES.md, "Reports tab".
+
 ## Architecture
 
 **Sessions are hosted.** The app starts `claude` in a pseudo-terminal per tab (node-pty, ConPTY on Windows) and shows it
