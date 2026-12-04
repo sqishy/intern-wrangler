@@ -1,4 +1,4 @@
-# Agent IDE: implementation design (agreed 2026-12-02)
+# Intern Wrangler: implementation design (agreed 2026-12-02)
 
 ## The UI (from the approved mock-up, `docs/mockup/Main.dc.html`)
 

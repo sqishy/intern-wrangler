@@ -1,14 +1,14 @@
-# Agent IDE
+# Intern Wrangler
 
 Desktop app for running many Claude Code sessions at once. Design: `docs/DESIGN.md`; notes: `docs/NOTES.md`.
 
 ## Start it
 
-Start menu: **Agent IDE** (pin it if you like). The shortcut is made once with:
+Start menu: **Intern Wrangler** (pin it if you like). The shortcut is made once with:
 
 ```
 npm install
-npm run install-shortcut     # writes %APPDATA%/Microsoft/Windows/Start Menu/Programs/Agent IDE.lnk
+npm run install-shortcut     # writes %APPDATA%/Microsoft/Windows/Start Menu/Programs/Intern Wrangler.lnk
 ```
 
 The shortcut runs this repo's Electron on this folder: no console window, no npm. `launch.js` rebuilds `out/` first when any

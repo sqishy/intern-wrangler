@@ -35,7 +35,7 @@ async function main() {
       // Show the build error, then run the last good build if there is one.
       const { app, dialog } = require('electron');
       await app.whenReady();
-      dialog.showErrorBox('Agent IDE: build failed', String(e && e.stack ? e.stack : e));
+      dialog.showErrorBox('Intern Wrangler: build failed', String(e && e.stack ? e.stack : e));
       if (!fs.existsSync(path.join(root, 'out', 'main.js'))) { app.quit(); return; }
     }
   }

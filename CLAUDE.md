@@ -1,4 +1,6 @@
-# agent-ide
+# Intern Wrangler
+
+(Repo folder and internal ids such as the host pipe, AppUserModelID, env vars and package name still say `agent-ide`; renamed 2026-12-04.)
 
 A desktop IDE for running many Claude Code sessions at once: a status pane for every session, a queue of
 questions waiting on the user, a terminal-like pane for talking over one question, and a Queue tab showing who

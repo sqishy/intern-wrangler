@@ -228,7 +228,7 @@ describe('Claude Code session registry', () => {
     fs.writeFileSync(path.join(reg, '200.abc.key'), 'secret');
     const m = readClaudeSessions(reg);
     expect(m.get('S1')).toMatchObject({ name: 'alpha-test', nameSource: 'user', pid: 200 });
-    expect(shortName('Fix terminal colours in Agent IDE', new Set())).toBe('fix-terminal-colours');
+    expect(shortName('Fix terminal colours in Intern Wrangler', new Set())).toBe('fix-terminal-colours');
     expect(shortName('Fix terminal colours', new Set(['fix-terminal-colours']))).toBe('fix-terminal-colours-2');
     expect(shortName('Ünïcode — only?', new Set())).toBe('unicode-only');
   });

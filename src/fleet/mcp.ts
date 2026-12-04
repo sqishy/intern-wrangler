@@ -114,7 +114,7 @@ export function callTool(name: string, a: Record<string, unknown>, session = SES
     }
     case 'who': {
       const r = readRoster(dir);
-      if (!r) return text('No roster: the Agent IDE app is not running, so the fleet is unknown.');
+      if (!r) return text('No roster: the Intern Wrangler app is not running, so the fleet is unknown.');
       const age = Math.round((Date.now() - r.written) / 60_000);
       const tag = s('tag').trim();
       const list = tag ? r.sessions.filter((x) => hasTag(x.tags, tag)) : r.sessions;

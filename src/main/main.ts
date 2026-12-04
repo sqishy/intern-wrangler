@@ -108,7 +108,7 @@ function updateRoster(snap: Snapshot, hosted: Set<string>): void {
 }
 
 /**
- * The Start-menu shortcut "Agent IDE": runs this repo's Electron on the repo (launch.js rebuilds if sources changed), with the
+ * The Start-menu shortcut "Intern Wrangler": runs this repo's Electron on the repo (launch.js rebuilds if sources changed), with the
  * app's icon and AppUserModelID (so a pinned taskbar button and the running window group together). Written by
  * `npm run install-shortcut`, and repaired on start when it exists but points elsewhere (e.g. the repo moved).
  */
@@ -121,11 +121,11 @@ function subagentsActive(transcript: string): boolean {
     return fs.readdirSync(dir).some((n) => n.endsWith('.jsonl') && Date.now() - fs.statSync(path.join(dir, n)).mtimeMs < 90_000);
   } catch { return false; }
 }
-const SHORTCUT = () => path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Agent IDE.lnk');
+const SHORTCUT = () => path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Intern Wrangler.lnk');
 
 /**
  * Electron writes Start Menu/Programs/Electron.lnk (target bare electron.exe, no arguments, carrying the app's AppUserModelID) the
- * first time a toast is shown (checked 2026-12-02 with a probe app). Sharing the id with "Agent IDE.lnk", it made Start list the app
+ * first time a toast is shown (checked 2026-12-02 with a probe app). Sharing the id with "Intern Wrangler.lnk", it made Start list the app
  * as "Electron" and taskbar pins start bare Electron. The app shows no toasts now (his rule); this removes such a link if one appears,
  * but only one that is exactly that: our electron.exe, no arguments, our id.
  */
@@ -144,14 +144,17 @@ function removeStrayElectronLink(): void {
 function writeShortcut(force: boolean): string | null {
   if (process.platform !== 'win32') return null;
   const link = SHORTCUT();
+  // Renamed from "Agent IDE" (2026-12-04): carry an existing old shortcut over, so the start-up repair keeps it.
+  const oldLink = path.join(path.dirname(link), 'Agent IDE.lnk');
+  try { if (fs.existsSync(oldLink) && !fs.existsSync(link)) fs.renameSync(oldLink, link); } catch (e) { console.warn(`[shortcut] ${e}`); }
   const want = {
     target: process.execPath, args: `"${ROOT}"`, cwd: ROOT, appUserModelId: APP_ID, icon: path.join(ROOT, 'assets', 'icon.ico'), iconIndex: 0,
-    description: 'Agent IDE: many Claude Code sessions at once',
+    description: 'Intern Wrangler: many Claude Code sessions at once',
   };
   try {
     const have = fs.existsSync(link) ? shell.readShortcutLink(link) : null;
     if (!have && !force) return null;
-    if (have && have.target === want.target && have.args === want.args && have.appUserModelId === APP_ID && have.icon === want.icon) return link;
+    if (have && have.target === want.target && have.args === want.args && have.appUserModelId === APP_ID && have.icon === want.icon && have.description === want.description) return link;
     const ok = shell.writeShortcutLink(link, have ? 'replace' : 'create', want);
     console.log(`[shortcut] ${ok ? 'written' : 'could not be written'}: ${link}`);
     return ok ? link : null;
@@ -163,7 +166,7 @@ function writeShortcut(force: boolean): string | null {
 
 function createWindow(): void {
   win = new BrowserWindow({
-    width: 1600, height: 960, backgroundColor: '#141517', title: 'Agent IDE', show: !flag('hidden'), icon: path.join(ROOT, 'assets', 'icon.ico'),
+    width: 1600, height: 960, backgroundColor: '#141517', title: 'Intern Wrangler', show: !flag('hidden'), icon: path.join(ROOT, 'assets', 'icon.ico'),
     // --hidden: test runs paint off screen (capturePage still works) instead of popping a window over his work.
     paintWhenInitiallyHidden: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: !flag('hidden') },
@@ -173,7 +176,7 @@ function createWindow(): void {
   if (process.platform === 'win32') {
     win.setAppDetails({
       appId: APP_ID, appIconPath: path.join(ROOT, 'assets', 'icon.ico'), appIconIndex: 0,
-      relaunchCommand: `"${process.execPath}" "${ROOT}"`, relaunchDisplayName: 'Agent IDE',
+      relaunchCommand: `"${process.execPath}" "${ROOT}"`, relaunchDisplayName: 'Intern Wrangler',
     });
   }
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'), { query: { renderer: termRenderer } });
@@ -248,7 +251,7 @@ app.whenReady().then(async () => {
   // Sessions live in the session host. If it is running, its sessions simply carry on; if not (first start, crash, reboot),
   // it is started and the tabs that were open can be resumed.
   let fresh = true;
-  try { fresh = (await ptys.start()).fresh; } catch (e) { console.error(`[host] ${e}`); dialog.showErrorBox('Agent IDE', `The session host could not start: ${e}`); }
+  try { fresh = (await ptys.start()).fresh; } catch (e) { console.error(`[host] ${e}`); dialog.showErrorBox('Intern Wrangler', `The session host could not start: ${e}`); }
   createWindow();
 
   // Running or not: the claude process of each session (pid from the hooks), checked cheaply; start times now and then.

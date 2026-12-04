@@ -35,7 +35,7 @@ export function namePrompt(c: NameContext): string {
   const cut = (s: string | null, n: number) => (s ? (s.length > n ? s.slice(0, n) + ' …' : s) : '(none)');
   return [
     'Suggest a short name for a Claude Code session, 2 to 4 words, that says what it works on (examples: "Solcruz rails",',
-    '"Agent IDE builder", "Gowai quest names"). Reply with the name only: no quotes, no full stop, nothing else.',
+    '"Intern Wrangler builder", "Gowai quest names"). Reply with the name only: no quotes, no full stop, nothing else.',
     '',
     `Folder: ${c.folder ?? '(unknown)'}`,
     `Title Claude Code gave it: ${c.title ?? '(none)'}`,

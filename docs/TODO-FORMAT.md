@@ -1,6 +1,6 @@
 # The TODO.md format (his choice, 2026-12-02: "b. Strict new format")
 
-Every repo keeps its open work in `TODO.md` at its root, in this format. Agent IDE's Queue tab reads it and shows it
+Every repo keeps its open work in `TODO.md` at its root, in this format. Intern Wrangler's Queue tab reads it and shows it
 as the repo's task list beside the sessions' own lists. Open work only: an item is deleted when it is done (details of
 finished work go in the repo's notes or git, never here).
 

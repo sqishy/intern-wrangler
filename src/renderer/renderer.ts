@@ -1463,7 +1463,7 @@ function msgActions(m: FeedItem): HTMLElement {
     e.stopPropagation();
     const target = snap.sessions.find((s) => s.sessionId === pick.value);
     if (!target?.address) return;
-    const text = `[Forwarded by the user from Agent IDE] ${m.from.name} sent this to ${m.to.name} at ${when(m.at)}; it looks meant for you.\n\n${m.body}`;
+    const text = `[Forwarded by the user from Intern Wrangler] ${m.from.name} sent this to ${m.to.name} at ${when(m.at)}; it looks meant for you.\n\n${m.body}`;
     posting.add(`f:${m.key}`); msgsSig = ''; render();
     const r = await ide.postMessage(target.address, text);
     posting.delete(`f:${m.key}`);
@@ -1485,7 +1485,7 @@ function msgActions(m: FeedItem): HTMLElement {
     const after = fw ? `I forwarded it to ${fw}, so there is no need to send it again.`
       : meant?.address ? `Its address now is "${meant.address}". Look addresses up with the fleet \`who\` tool right before sending.`
       : 'Look the address up with the fleet `who` tool right before sending.';
-    const text = `[From the user, via Agent IDE] Your message to ${m.to.name} at ${when(m.at)} ("${firstLine(m.body)}") ${why}. ${after}`;
+    const text = `[From the user, via Intern Wrangler] Your message to ${m.to.name} at ${when(m.at)} ("${firstLine(m.body)}") ${why}. ${after}`;
     posting.add(`t:${m.key}`); msgsSig = ''; render();
     const r = await ide.postMessage(sender.address, text);
     posting.delete(`t:${m.key}`);

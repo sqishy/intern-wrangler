@@ -194,7 +194,7 @@ while hidden), so its screen was garbled until shown. New tabs now start at the 
 - **WebGL only on the visible tab.** Each tab's WebGL addon is attached when the tab is shown and disposed when hidden, so at most one
   WebGL context is live (Chromium allows ~16 per page). Hidden tabs keep their buffer and use the DOM renderer.
 - **Toasts.** Windows shows toasts from an unpackaged app only through a Start-menu shortcut that carries the AppUserModelID. The app now
-  writes `%APPDATA%/Microsoft/Windows/Start Menu/Programs/Agent IDE.lnk` (target electron.exe with this folder, id `agent-ide`; it also
+  writes `%APPDATA%/Microsoft/Windows/Start Menu/Programs/Intern Wrangler.lnk` (target electron.exe with this folder, id `agent-ide`; it also
   starts the app) when it is missing or points elsewhere. Even so, his toasts are dropped: Electron reports "shown" then "failed: Settings
   prevent the notification type from being delivered" (HRESULT 0x803E0114), and `HKCU/Software/Microsoft/Windows/CurrentVersion/
   PushNotifications` has `ToastEnabled = 0`, i.e. notifications are off for the whole account. Not changed (his setting). As a fallback
@@ -326,14 +326,14 @@ and the most recently active of them are kept). Checked on his machine (read-onl
 - **Cause of "Electron" in Start and the bare-Electron pin:** Electron itself writes `Start Menu/Programs/Electron.lnk` (target bare
   electron.exe, no arguments, carrying the current AppUserModelID) the first time a toast is shown. Checked with a probe app in
   `scratch/lnkprobe` (AUMID `agent-ide-probe`: the link appeared at once, even though the toast was then refused by his settings). Step 0
-  showed toasts with id `agent-ide`, so the stray link shared the id with "Agent IDE.lnk" and Start listed the app as "Electron". The
+  showed toasts with id `agent-ide`, so the stray link shared the id with "Intern Wrangler.lnk" and Start listed the app as "Electron". The
   lead deleted it. Now: the app shows no toasts (his rule; `test/noToasts.test.ts` fails if `new Notification(` comes back), and on
   start `removeStrayElectronLink()` deletes an `Electron.lnk` that is exactly ours (our electron.exe, no args, id `agent-ide`); checked
   by recreating it with the probe and starting the test app.
 - **Pinning the running window:** `win.setAppDetails` sets the window's relaunch properties (id `agent-ide`, relaunch command
-  `"<electron.exe>" "<repo>"`, the same as the shortcut, display name "Agent IDE", icon). Read back from the window's property store
+  `"<electron.exe>" "<repo>"`, the same as the shortcut, display name "Intern Wrangler", icon). Read back from the window's property store
   with `tools/window-props.ps1 -ProcessId <electron main pid>`. A pin made before this fix keeps the bare command: unpin it and pin again
-  (or pin "Agent IDE" from Start).
+  (or pin "Intern Wrangler" from Start).
 
 ## Clickable paths and URLs (checked live 2026-12-02, test host, hidden window)
 
@@ -419,8 +419,8 @@ and the most recently active of them are kept). Checked on his machine (read-onl
   Checked first by hand: a print-mode session can SendMessage to an interactive one by address; the receiver sees a peer message
   from `agent-ide-postman`. After the run the app reads the postman's own transcript and checks the SendMessage `to` and `message`
   are exactly what it asked for (else it reports "the postman changed the text"). Cost: one small Haiku call, ~10-30 s. Nothing global.
-- **Texts:** Forward = `[Forwarded by the user from Agent IDE] <from> sent this to <to> at <time>; it looks meant for you.` + the
-  original. Tell the sender = `[From the user, via Agent IDE] Your message to <to> at <time> ("<first line>") <went to X but looks
+- **Texts:** Forward = `[Forwarded by the user from Intern Wrangler] <from> sent this to <to> at <time>; it looks meant for you.` + the
+  original. Tell the sender = `[From the user, via Intern Wrangler] Your message to <to> at <time> ("<first line>") <went to X but looks
   meant for Y | was not delivered | went to a session that has ended>. <I forwarded it to Z | Its address now is "Y". Look addresses
   up with the fleet who tool right before sending.>`
 - **UI:** on a flagged message: "Forward to" (running sessions, the one it looks meant for preselected), Forward, Tell the sender

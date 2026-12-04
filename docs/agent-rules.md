@@ -1,4 +1,4 @@
-# Working in the Agent IDE fleet
+# Working in the Intern Wrangler fleet
 
 You are one of several Claude Code sessions the user runs at once. The `fleet` tools let him and the other sessions see
 what you need. Keep to these rules.
