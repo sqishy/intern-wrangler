@@ -116,7 +116,7 @@ function ago(ms: number, now = Date.now()): string {
 }
 const tabBySession = (sid: string) => [...tabs.values()].find((t) => t.sessionId === sid);
 function displayName(s: SessionView): string { return s.title ?? s.project; }
-const LEVEL_COLOR: Record<Level, string> = { normal: '#d4d7dc', amber: '#f5a04a', red: '#ef6b5f' };
+const LEVEL_COLOR: Record<Level, string> = { normal: '#d4d7dc', yellow: '#e8d44d', amber: '#f5a04a', red: '#ef6b5f' };
 function kOrM(n: number): string { return n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(1)}M` : `${Math.round(n / 1000)}k`; }
 /** "context 22% used (220k of 1M)" / "context 57k tokens (window unknown)" */
 function contextTip(c: ContextUse | null | undefined): string {

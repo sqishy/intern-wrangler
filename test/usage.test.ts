@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  accountLimits, contextFromSnapshot, contextWindowFor, formatContext, formatReset, levelFor, parseStatusSnapshot, pickContext,
+  accountLimits, contextFromSnapshot, contextWindowFor, formatContext, formatReset, levelFor, contextLevelFor, parseStatusSnapshot, pickContext,
   type StatusSnapshot,
 } from '../src/core/usage';
 import { applyHookEvent, applyRawLine, newSession, ticketFor } from '../src/core/transcript';
@@ -71,6 +71,13 @@ describe('levels and limits', () => {
     expect(levelFor(85)).toBe('amber');
     expect(levelFor(85.1)).toBe('red');
     expect(levelFor(null)).toBe('normal');
+    expect(contextLevelFor(34.9)).toBe('normal');
+    expect(contextLevelFor(35)).toBe('yellow');
+    expect(contextLevelFor(49.9)).toBe('yellow');
+    expect(contextLevelFor(50)).toBe('amber');
+    expect(contextLevelFor(74.9)).toBe('amber');
+    expect(contextLevelFor(75)).toBe('red');
+    expect(contextLevelFor(null)).toBe('normal');
   });
   it('takes limits from the newest snapshot and drops ones whose reset has passed', () => {
     const now = 1796400000_000;

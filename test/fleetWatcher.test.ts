@@ -66,7 +66,7 @@ describe('FleetWatcher', () => {
       rate_limits: { seven_day: { used_percentage: 80, resets_at: Math.floor(Date.now() / 1000) + 86400 } } }));
     snap = await withCtx;
     expect(snap.sessions[0].context!.pct).toBe(75);
-    expect(snap.sessions[0].contextLevel).toBe('amber');
+    expect(snap.sessions[0].contextLevel).toBe('red');
     expect(snap.limits.map((l) => [l.label, l.pct])).toEqual([['Week', 80]]);
 
     // The claude process: alive while pidAlive says so; when it dies the session has ended and its question goes.

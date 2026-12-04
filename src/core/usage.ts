@@ -77,12 +77,22 @@ export function pickContext(snap: StatusSnapshot | null | undefined, transcriptT
   return fromLog ?? fromSnap;
 }
 
-export type Level = 'normal' | 'amber' | 'red';
+export type Level = 'normal' | 'yellow' | 'amber' | 'red';
 /** Normal under 70 %, amber 70-85 %, red above 85 %. */
 export function levelFor(pct: number | null | undefined): Level {
   if (pct == null) return 'normal';
   if (pct > 85) return 'red';
   if (pct >= 70) return 'amber';
+  return 'normal';
+}
+
+/** A session's context: yellow from 35 % (a big session), orange (amber) from 50 %, red from 75 % (his ruling, 2026-12-04).
+ *  The account limits keep levelFor. */
+export function contextLevelFor(pct: number | null | undefined): Level {
+  if (pct == null) return 'normal';
+  if (pct >= 75) return 'red';
+  if (pct >= 50) return 'amber';
+  if (pct >= 35) return 'yellow';
   return 'normal';
 }
 

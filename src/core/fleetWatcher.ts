@@ -17,7 +17,7 @@ import { openTasks, type TaskItem } from './tasks';
 import { gitRoot, readRepoTodo, type RepoTodo } from './repoTodos';
 import { buildFeed, type FeedItem, type MsgLog } from './messages';
 import { buildQueue, type Chain, type QSession, type ResourceView } from './queue';
-import { accountLimits, levelFor, parseStatusSnapshot, pickContext, type ContextUse, type Level, type LimitView, type StatusSnapshot } from './usage';
+import { accountLimits, contextLevelFor, parseStatusSnapshot, pickContext, type ContextUse, type Level, type LimitView, type StatusSnapshot } from './usage';
 
 export interface WatcherOptions {
   projectsDir: string;
@@ -413,7 +413,7 @@ export class FleetWatcher extends EventEmitter {
         project: s.cwd ? path.basename(s.cwd) : t.slug,
         cwd: s.cwd, title: nameOf.get(s.sessionId)?.name ?? s.title, claudeTitle: s.title, status, waitsOn: wait?.on ?? null, lastActivity: s.lastActivity, phaseSince: s.phaseSince,
         currentTool: s.currentTool, lastAssistantText: s.lastAssistantText, lastPrompt: s.lastPrompt,
-        model: s.model, contextTokens: s.contextTokens, context, contextLevel: levelFor(context?.pct), interrupted: s.interrupted,
+        model: s.model, contextTokens: s.contextTokens, context, contextLevel: contextLevelFor(context?.pct), interrupted: s.interrupted,
         midTurn: !s.ended && (s.phase === 'working' || !!s.permission), backgroundTasks: s.backgroundTasks, subagents,
         tags: this.tags.get(s.sessionId) ?? [],
         tasks: this.opts.tasksDir && !s.ended ? openTasks(this.opts.tasksDir, s.sessionId) : [],
