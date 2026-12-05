@@ -8,18 +8,26 @@ import * as path from 'node:path';
 
 const CONV = /"type":"(assistant|user)"/;
 
+/**
+ * A teammate that approved its lead's shutdown request exits right after; its transcript ends on that tool result and
+ * meta.json never gets `finished` (todo rework showed "Subagents working" for 30 min, 2026-12-04).
+ */
+function approvedShutdown(r: { success?: boolean; request_id?: unknown } | undefined): boolean {
+  return !!r && r.success === true && typeof r.request_id === 'string' && r.request_id.startsWith('shutdown-');
+}
+
 /** `lines`: the tail of a subagent transcript. null when it holds no conversation line. */
 export function subagentWorking(lines: string[]): boolean | null {
   for (let i = lines.length - 1; i >= 0; i--) {
     const l = lines[i];
     if (!CONV.test(l.slice(0, 4000))) continue;
-    let o: { type?: string; toolEndsTurn?: boolean; message?: { stop_reason?: string | null } };
+    let o: { type?: string; toolEndsTurn?: boolean; message?: { stop_reason?: string | null }; toolUseResult?: { success?: boolean; request_id?: unknown } };
     try { o = JSON.parse(l); } catch { continue; }
     if (o.type === 'assistant') {
       const r = o.message?.stop_reason;
       return !(r === 'end_turn' || r === 'stop_sequence');
     }
-    if (o.type === 'user') return !o.toolEndsTurn;
+    if (o.type === 'user') return !o.toolEndsTurn && !approvedShutdown(o.toolUseResult);
   }
   return null;
 }

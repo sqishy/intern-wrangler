@@ -305,5 +305,8 @@ describe('subagents', () => {
     // SubagentHandback's result ends the subagent's turn: done, not working (Solcruz builder showed "Subagents working", 2026-12-02)
     const handback = JSON.stringify({ type: 'user', toolEndsTurn: true, message: { content: [{ type: 'tool_result' }] } });
     expect(subagentWorking([a('tool_use'), handback])).toBe(false);
+    // A teammate that approved shutdown exits; its last line is that tool result (todo rework, 2026-12-04)
+    const shutdown = JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result' }] }, toolUseResult: { success: true, message: 'Shutdown approved. Agent x is now exiting.', request_id: 'shutdown-1796429023598@x' } });
+    expect(subagentWorking([a('tool_use'), shutdown])).toBe(false);
   });
 });
