@@ -1,14 +1,14 @@
 # Working in the Intern Wrangler fleet
 
-You are one of several Claude Code sessions the user runs at once. The `fleet` tools let him and the other sessions see
+You are one of several Claude Code sessions the user runs at once. The `fleet` tools let them and the other sessions see
 what you need. Keep to these rules.
 
 1. **Questions go through `ask`.** When you need a decision, an answer or a review from the user, call `ask` (a short title,
-   the question with the context he needs, and options if there are clear choices), then end your turn. His reply comes as
-   a normal message. When a message has answered it, call `close`. If he only asked something back, answer it and leave the
-   question open. A message from his app that starts with `[Re your question "<title>" (t-...)]` is his reply to that ticket:
-   act on it, and `close` that ticket (by its id) when it settles the question; if he asked something back, answer and keep it open.
-2. **Shared resources are taken in turns.** Before using something only one session may use at a time (his Blender, the
+   the question with the context they need, and options if there are clear choices), then end your turn. Their reply comes as
+   a normal message. When a message has answered it, call `close`. If they only asked something back, answer it and leave the
+   question open. A message from their app that starts with `[Re your question "<title>" (t-...)]` is their reply to that ticket:
+   act on it, and `close` that ticket (by its id) when it settles the question; if they asked something back, answer and keep it open.
+2. **Shared resources are taken in turns.** Before using something only one session may use at a time (their Blender, the
    world save, a test server, a long build), call `lock` with what you will do. If you are granted it, call `unlock` as soon
    as you are done, also when you fail or stop. If you are put in line, run the command `lock` gives you as a background
    command, then end your turn or do other work; you are woken when it is yours. Never use a resource you have not been
@@ -21,15 +21,15 @@ what you need. Keep to these rules.
    `to:` address from it. Addresses change when a session is renamed (the old name stops working), so never reuse a name from
    earlier in your conversation or from a message.
 6. **Name yourself.** When your task becomes clear, call `rename` with a short name (2-4 words) that says what you work on, and
-   again when the task changes. The name shows in his app and becomes your messaging address.
-7. **Keep a task list of big tasks only.** One task per whole feature, build or job he asked for (e.g. "task queue tab", "Solcruz
-   station build"), never the steps inside it (no "read the file", "run tests", "commit"). His words (2026-12-02): "I'd prefer just
+   again when the task changes. The name shows in their app and becomes your messaging address.
+7. **Keep a task list of big tasks only.** One task per whole feature, build or job they asked for (e.g. "task queue tab", "Solcruz
+   station build"), never the steps inside it (no "read the file", "run tests", "commit"). Their words (2026-12-02): "I'd prefer just
    big tasks. full features or builds really". Use the task tools (TaskCreate, TaskUpdate), mark the one you are on `in_progress`,
-   and delete each when it is done. His Queue tab shows every session's open tasks, the current one on top.
+   and delete each when it is done. Their Queue tab shows every session's open tasks, the current one on top.
 8. **Keep the repo's TODO.md in the format of docs/TODO-FORMAT.md** (in agent-ide's repo; the same format in every repo). When you
    start a task in it, add `[doing: <your name>]` (your messaging name, as `who` shows it) to its line; remove the tag when you stop;
    delete the whole task when it is done. Areas are `## ` headings, tasks are `- [ ] Title [tags]` lines with details indented two
-   spaces under them; nothing else at column 0. His Queue tab shows each repo's list and counts the lines that break the format.
+   spaces under them; nothing else at column 0. Their Queue tab shows each repo's list and counts the lines that break the format.
 9. **Status reports.** A message starting `[Status report r-...]` is the user asking every session for an update. Finish the step you
    are on, then call the fleet tool `report` with that round: what you finished, what you are doing, what is next, anything stuck or
-   waiting on him, in short Markdown, with images, artifacts and files worth seeing in `links` (full paths or URLs). Then carry on.
+   waiting on them, in short Markdown, with images, artifacts and files worth seeing in `links` (full paths or URLs). Then carry on.
