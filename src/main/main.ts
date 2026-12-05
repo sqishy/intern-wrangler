@@ -21,6 +21,9 @@ import { startDevControl } from './devControl';
 
 const ROOT = path.resolve(__dirname, '..'); // project folder (out/ is one level down)
 const SCRATCH = path.join(ROOT, 'scratch');
+// Where a new session starts before any was opened in this run: the project folder (his ask, 2026-12-05: never scratch). Test runs
+// keep scratch, so their sessions count as tests.
+const DEFAULT_CWD = process.argv.some((a) => a.startsWith('--dev-control')) ? SCRATCH : ROOT;
 const argv = process.argv;
 const flag = (name: string) => argv.find((a) => a === `--${name}` || a.startsWith(`--${name}=`));
 const flagValue = (name: string) => flag(name)?.split('=').slice(1).join('=');
@@ -240,7 +243,7 @@ app.whenReady().then(async () => {
   const ptys = new PtyHost({
     root: ROOT,
     log: (l) => console.log(l),
-    defaultCwd: SCRATCH,
+    defaultCwd: DEFAULT_CWD,
     // Hosted sessions get the fleet hooks through --settings (per process; nothing global is touched).
     hookSettings: flag('no-hooks') ? null : writeHookSettings(),
     send: (channel, ...args) => win?.webContents.send(channel, ...args),
@@ -292,9 +295,9 @@ app.whenReady().then(async () => {
   ipcMain.on('pty:resize', (_e, id: string, cols: number, rows: number) => ptys.resize(id, cols, rows));
   ipcMain.on('pty:kill', (_e, id: string) => ptys.kill(id));
   ipcMain.on('log', (_e, msg: string) => console.log(msg));
-  ipcMain.handle('dialog:folder', async () => {
+  ipcMain.handle('dialog:folder', async (_e, start?: string) => {
     if (!win) return null;
-    const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], defaultPath: SCRATCH });
+    const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], defaultPath: start && fs.existsSync(start) ? start : DEFAULT_CWD });
     return r.canceled ? null : r.filePaths[0];
   });
   ipcMain.handle('tabs:previous', () => (fresh ? lastTime : []));
@@ -402,7 +405,7 @@ app.whenReady().then(async () => {
     return unlock(fleetDir(), resource, l?.holder ?? '', true);
   });
   pruneTickets(fleetDir(), 7 * 24 * 3600_000);
-  ipcMain.handle('app:defaults', () => ({ cwd: SCRATCH, renderer: termRenderer }));
+  ipcMain.handle('app:defaults', () => ({ cwd: DEFAULT_CWD, renderer: termRenderer }));
 
   const port = flagValue('dev-control');
   if (port && win) startDevControl(Number(port), { win, ptys, cpu, shotsDir: path.join(SCRATCH, 'shots') });

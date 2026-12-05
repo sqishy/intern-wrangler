@@ -9,7 +9,7 @@ const on = (channel: string) => (cb: (...args: any[]) => void) => {
 
 contextBridge.exposeInMainWorld('ide', {
   defaults: () => ipcRenderer.invoke('app:defaults'),
-  pickFolder: () => ipcRenderer.invoke('dialog:folder'),
+  pickFolder: (start?: string) => ipcRenderer.invoke('dialog:folder', start),
   fleet: () => ipcRenderer.invoke('fleet:get'),
   onSnapshot: on('fleet:snapshot'),
   onOpenTicket: on('ui:openTicket'),

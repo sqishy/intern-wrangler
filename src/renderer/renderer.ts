@@ -14,12 +14,13 @@ import { formatContext, formatReset, type ContextUse, type Level } from '../core
 import { isRunning } from '../core/transcript';
 import { currentSession } from '../core/clears';
 import { shortName } from '../core/shortName';
+import { insertImgTags, removeImgTag } from './imgTags';
 import { inputBoxEmpty, keysForItem, parseMenu } from '../core/promptMenu';
 
 interface HostedTab { id: string; sessionId: string; cwd: string; pid: number; alive: boolean; exitCode: number | null; cols: number; rows: number; started?: number }
 interface IdeApi extends LinkApi, ViewerApi {
   defaults(): Promise<{ cwd: string; renderer: string }>;
-  pickFolder(): Promise<string | null>;
+  pickFolder(start?: string): Promise<string | null>;
   fleet(): Promise<Snapshot | null>;
   onSnapshot(cb: (s: Snapshot) => void): () => void;
   onOpenTicket(cb: (sessionId: string) => void): () => void;
@@ -213,6 +214,7 @@ ide.onExit((id, code) => {
 async function newTab(cwd: string | null, extraArgs: string[] = []): Promise<HostedTab> {
   const size = termSize();
   const tab = await ide.spawn({ cwd: cwd || defaults.cwd, ...size, extraArgs });
+  defaults.cwd = tab.cwd; // the next new session starts where this one did (his ask, 2026-12-05)
   const t = tabs.get(tab.id) ?? createTerminal(tab, size); // the host's tab list may have announced it first
   select({ kind: 'tab', id: t.id });
   return tab;
@@ -1003,20 +1005,29 @@ function renderQuestion(t: Ticket | null, now: number): void {
     const drawThumbs = () => {
       thumbs.replaceChildren(...imgs().map((im, i) => {
         const x = h('button', { type: 'button', class: 'q-thumb-x', 'aria-label': 'Remove this image', title: 'Remove' }, '×');
-        x.onclick = () => { const list = imgs(); URL.revokeObjectURL(list[i].url); list.splice(i, 1); drawThumbs(); sync(); };
+        x.onclick = () => {
+          const list = imgs(); URL.revokeObjectURL(list[i].url); list.splice(i, 1);
+          box.value = removeImgTag(box.value, i + 1); drafts.set(t.key, box.value);
+          drawThumbs(); sync();
+        };
         const img = h('img', { src: im.url, alt: `Pasted image ${i + 1}` });
-        return h('span', { class: 'q-thumb' }, img, x);
+        return h('span', { class: 'q-thumb' }, img, h('span', { class: 'q-thumb-n' }, `img${i + 1}`), x);
       }));
       thumbs.hidden = imgs().length === 0;
     };
-    const addImages = async (files: File[]) => {
+    // Each image also gets an [imgN] tag in the text: where the caret was for a paste, at the end for a drop.
+    const addImages = async (files: File[], atCaret: boolean) => {
       const list = pastedImages.get(t.key) ?? [];
-      for (const f of files) {
-        if (!f.type.startsWith('image/')) continue;
-        list.push({ type: f.type, data: new Uint8Array(await f.arrayBuffer()), url: URL.createObjectURL(f) });
-      }
       pastedImages.set(t.key, list);
+      files = files.filter((f) => f.type.startsWith('image/'));
+      if (!files.length) return;
+      const at = atCaret ? [box.selectionStart, box.selectionEnd] : [box.value.length, box.value.length];
+      const r = insertImgTags(box.value, at[0], at[1], list.length + 1, files.length);
+      box.value = r.text; box.setSelectionRange(r.caret, r.caret); drafts.set(t.key, box.value);
+      // Listed at once (bytes filled in after), so the numbering stays right if another paste lands meanwhile.
+      const slots = files.map((f) => { const im = { type: f.type, data: new Uint8Array(0), url: URL.createObjectURL(f) }; list.push(im); return im; });
       drawThumbs(); sync();
+      await Promise.all(files.map(async (f, i) => { slots[i].data = new Uint8Array(await f.arrayBuffer()); }));
     };
     if (t.options.length && live) {
       form.append(h('div', { class: 'q-opts' }, ...t.options.map((o) => {
@@ -1033,7 +1044,7 @@ function renderQuestion(t: Ticket | null, now: number): void {
       const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));
       if (!files.length) return; // plain text pastes as usual
       e.preventDefault();
-      void addImages(files);
+      void addImages(files, true);
     });
     box.addEventListener('dragover', (e) => { if ([...(e.dataTransfer?.items ?? [])].some((i) => i.kind === 'file')) { e.preventDefault(); box.classList.add('drop'); } });
     box.addEventListener('dragleave', () => box.classList.remove('drop'));
@@ -1042,7 +1053,7 @@ function renderQuestion(t: Ticket | null, now: number): void {
       const files = [...(e.dataTransfer?.files ?? [])].filter((f) => f.type.startsWith('image/'));
       if (!files.length) return;
       e.preventDefault();
-      void addImages(files);
+      void addImages(files, false);
     });
     // Enter sends, Shift+Enter is a new line (like the terminal).
     box.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!send.disabled) form.requestSubmit(); } };
@@ -1056,7 +1067,7 @@ function renderQuestion(t: Ticket | null, now: number): void {
       if (images.length) {
         const r = await ide.savePasted(t.sessionId, images.map((im) => ({ type: im.type, data: im.data })));
         if (r.error) { logSent(`Could not save the pasted images: ${r.error}`); return; }
-        text = [text, ...r.paths.map((p, i) => `[Image ${i + 1}: ${p.replace(/\\/g, '/')}]`)].filter(Boolean).join('\n');
+        text = [text, ...r.paths.map((p, i) => `[img${i + 1}: ${p.replace(/\\/g, '/')}]`)].filter(Boolean).join('\n');
       }
       // Say which question it answers (his ask, 2026-12-02: a bare message was not taken as the answer). On the first line, so it
       // never submits early; his text stays as he wrote it. Agent rule 1 tells sessions what the prefix means.
@@ -1701,10 +1712,10 @@ async function main(): Promise<void> {
   $('new-tab').onclick = () => {
     if (!form.hidden) { closeForm(); return; }
     form.hidden = false; recent.hidden = false; renderRecent();
-    input.value = input.value || defaults.cwd; input.focus(); input.select();
+    input.value = defaults.cwd; input.focus(); input.select();
   };
   $('new-cancel').onclick = closeForm;
-  $('new-browse').onclick = async () => { const p = await ide.pickFolder(); if (p) input.value = p; };
+  $('new-browse').onclick = async () => { const p = await ide.pickFolder(input.value.trim() || defaults.cwd); if (p) input.value = p; };
   form.onsubmit = (e) => { e.preventDefault(); closeForm(); void newTab(input.value.trim()); };
   setupSplitter();
   $('view-work').onclick = () => { view = 'work'; render(); };

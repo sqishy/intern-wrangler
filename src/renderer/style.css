@@ -143,6 +143,7 @@ button, input { font-family: inherit; }
 .q-thumbs { display: flex; flex-wrap: wrap; gap: 8px; }
 .q-thumb { position: relative; display: inline-block; }
 .q-thumb img { display: block; height: 64px; max-width: 160px; object-fit: cover; border-radius: 6px; border: 1px solid #343840; }
+.q-thumb-n { position: absolute; left: 4px; bottom: 4px; padding: 0 5px; border-radius: 4px; background: rgba(0, 0, 0, .7); color: #fff; font-size: 11px; line-height: 16px; }
 .q-thumb-x { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; border-radius: 999px; border: 1px solid #343840; background: var(--bar); color: var(--text); cursor: pointer; line-height: 16px; padding: 0; }
 .q-form textarea.drop { border-color: var(--tab-sel-border); }
 .q-form textarea { padding: 12px 14px; border-radius: 6px; border: 1px solid #343840; background: var(--term); color: var(--text); font-size: 15px; font-family: inherit; resize: vertical; min-height: 46px; }

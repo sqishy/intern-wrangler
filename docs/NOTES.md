@@ -508,12 +508,21 @@ and the most recently active of them are kept). Checked on his machine (read-onl
 
 - Ctrl+V of an image, or dropping image files, onto the question box adds thumbnails under it (× removes); text pastes as before.
   On Send the images are saved as files in `~/.claude/fleet/pasted/<date>/<session8>-<time>-<n>.<ext>` and their paths are added to
-  the message as `[Image n: C:/...]` lines; Claude reads them by path. Live: a red test image was pasted and sent; the session read
+  the message as `[imgN: C:/...]` lines; Claude reads them by path. Live: a red test image was pasted and sent; the session read
   the file and answered "red".
 - Why not Claude Code's own image paste (Alt+V reads the system clipboard): the app would have to overwrite his clipboard for each
   image and wait for Claude Code to read it, while he may be copying something himself. Saved files are reliable and never touch his
   clipboard. The fleet folder rather than the session's folder: no stray files in his repos (`git status` stays clean).
 - Sending follows the same rule as text: it types into the tab's input like Send always did.
+- Tags (his ask, 2026-12-05): a paste puts `[imgN]` into the text at the caret (a drop: at the end), the thumbnail carries the same
+  label, and the path lines are `[imgN: C:/...]`, so "the button in [img2]" points at one file. Removing a thumbnail removes its tag
+  and renumbers the later ones (`src/renderer/imgTags.ts`). Not checked live yet: only the tag functions are unit-tested.
+
+## New-session folder (2026-12-05)
+
+- The new-session form starts at the folder of the last session opened or resumed in this run of the app; before any, the project
+  folder (was `scratch/`, which he never wants). Kept in memory only: a new app instance starts at the project folder again, as he
+  asked. Test runs (`--dev-control`) still default to `scratch/`, so their sessions count as tests.
 
 ## Stutter marker (2026-12-02)
 
