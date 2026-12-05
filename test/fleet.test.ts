@@ -233,3 +233,31 @@ describe('Claude Code session registry', () => {
     expect(shortName('Ünïcode — only?', new Set())).toBe('unicode-only');
   });
 });
+
+describe('/clear', () => {
+  const ev = (event: string, session_id: string, ts: number, x: Record<string, unknown> = {}) => ({ event, session_id, ts, claude_pid: 2888, claude_started: 100, ...x });
+  it('links the session that /clear ended to the one it started in the same process', async () => {
+    const { ClearChain } = await import('../src/core/clears');
+    const c = new ClearChain();
+    expect(c.feed(ev('SessionEnd', 'A', 1000, { reason: 'clear' }))).toBe(false);
+    expect(c.feed(ev('SessionStart', 'B', 1150, { source: 'clear' }))).toBe(true);
+    c.feed(ev('SessionEnd', 'B', 5000, { reason: 'clear' }));
+    c.feed(ev('SessionStart', 'C', 5100, { source: 'clear' }));
+    expect(c.current('A')).toBe('C');
+    expect(c.current('X')).toBe('X');
+    // Another process, a plain exit, or a start long after: no link
+    c.feed(ev('SessionEnd', 'D', 9000, { reason: 'clear' }));
+    expect(c.feed(ev('SessionStart', 'E', 9100, { source: 'clear', claude_pid: 1 }))).toBe(false);
+    c.feed(ev('SessionEnd', 'F', 9000, { reason: 'prompt_input_exit' }));
+    expect(c.feed(ev('SessionStart', 'G', 9100, { source: 'clear' }))).toBe(false);
+    c.feed(ev('SessionEnd', 'H', 10_000, { reason: 'clear' }));
+    expect(c.feed(ev('SessionStart', 'I', 60_000, { source: 'clear' }))).toBe(false);
+  });
+  it('the MCP server acts as the session running in its process now', async () => {
+    const { writeSuccessors } = await import('../src/core/clearsFile');
+    const { listNames } = await import('../src/fleet/store');
+    writeSuccessors(dir, new Map([['OLD', 'NEW']]));
+    callTool('rename', { name: 'todo rework' }, 'OLD', dir);
+    expect(listNames(dir).map((n) => n.session_id)).toEqual(['NEW']);
+  });
+});

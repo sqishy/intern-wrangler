@@ -609,3 +609,17 @@ and the most recently active of them are kept). Checked on his machine (read-onl
 - The tab renders the report and each reply with the markdown viewer's renderer (`renderMarkdown`, `fixImages`,
   `markdownLinkClick` from `mdViewer.ts`): web links to his browser, .md files to the viewer, other files to their program; image
   links in a reply show as thumbnails. Live check (dev app, one test session): asked → reply 1 min later → compiled page and the card.
+
+## /clear changes the session id inside a running tab (2026-12-04)
+
+/clear ends the session (SessionEnd, reason `clear`) and starts a new one with a new id and transcript (SessionStart, source
+`clear`) in the same claude process. The pty host and the fleet MCP server (`--session <id>`) keep the first id, so the
+app showed the ended session as the running tab and the new one as a read-only row, and fleet tools acted as the old
+session. `src/core/clears.ts` links them from the hook events (same claude_pid + start time, within 15 s); the watcher puts
+the links in `Snapshot.successors` and `<fleet>/successors.json`; PtyHost.list(), the renderer's tabs and the MCP server
+follow them. The host protocol is unchanged: the host still knows only the first id.
+
+## Teammates that approved shutdown (2026-12-04)
+
+A teammate that approves its lead's shutdown request exits right after; its transcript ends on that tool result
+(`toolUseResult.request_id` = `shutdown-...`) and its .meta.json never gets `finished`. Counted as done (src/core/subagents.ts).

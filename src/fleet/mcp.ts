@@ -4,6 +4,8 @@
 import * as path from 'node:path';
 import * as readline from 'node:readline';
 import { readClaudeSessions } from '../core/claudeSessions';
+import { currentSession } from '../core/clears';
+import { readSuccessors } from '../core/clearsFile';
 import {
   cleanName, clearWait, closeTickets, createTicket, fleetDir, hasTag, lock, setName, readRoster, roundFor, setWait, unlock, writeReply,
   type ReportLink, type TicketKind,
@@ -90,6 +92,8 @@ function text(t: string, isError = false) { return { content: [{ type: 'text', t
 
 export function callTool(name: string, a: Record<string, unknown>, session = SESSION, dir = DIR): ReturnType<typeof text> {
   if (!session) return text('fleet: this server was started without --session <id>, so it cannot tell who you are.', true);
+  // Started with the first session of its claude process; after /clear another session runs there (core/clears.ts).
+  session = currentSession(readSuccessors(dir), session);
   const s = (k: string) => (typeof a[k] === 'string' ? (a[k] as string).trim() : '');
   switch (name) {
     case 'ask': {

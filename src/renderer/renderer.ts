@@ -12,6 +12,7 @@ import type { RoundFile } from '../fleet/store';
 import type { Ticket } from '../core/transcript';
 import { formatContext, formatReset, type ContextUse, type Level } from '../core/usage';
 import { isRunning } from '../core/transcript';
+import { currentSession } from '../core/clears';
 import { shortName } from '../core/shortName';
 import { inputBoxEmpty, keysForItem, parseMenu } from '../core/promptMenu';
 
@@ -88,9 +89,10 @@ const SUMMARY_ORDER = ['you', 'working', 'subagents', 'other', 'blocked', 'stall
 const KIND_LABEL: Record<string, string> = { decision: 'Decision', permission: 'Permission', review: 'Review' };
 
 // ---------- state ----------
-interface Tab { id: string; sessionId: string; cwd: string; started: number; alive: boolean; term: Terminal; fit: FitAddon; pane: HTMLDivElement; renderer: 'webgl' | 'dom'; gl: WebglAddon | null; glFailed: boolean }
+// sessionId: the session running in the tab now; spawnId: the one it was started with (they differ after /clear, core/clears.ts).
+interface Tab { id: string; sessionId: string; spawnId: string; cwd: string; started: number; alive: boolean; term: Terminal; fit: FitAddon; pane: HTMLDivElement; renderer: 'webgl' | 'dom'; gl: WebglAddon | null; glFailed: boolean }
 const tabs = new Map<string, Tab>();
-let snap: Snapshot = { at: Date.now(), sessions: [], tickets: [], limits: [], chains: [], resources: [], names: [], messages: [], order: null, repos: [], reports: [] };
+let snap: Snapshot = { at: Date.now(), sessions: [], tickets: [], limits: [], chains: [], resources: [], names: [], messages: [], order: null, repos: [], reports: [], successors: {} };
 let selected: { kind: 'tab'; id: string } | { kind: 'external'; sessionId: string } | { kind: 'viewer' } | null = null;
 let openTicket: string | null = null; // key of the ticket shown in the question pane (one session can have several)
 /** The key of a session's oldest open ticket, for places that open "that session's question". */
@@ -173,7 +175,7 @@ function createTerminal(tab: HostedTab, size: { cols: number; rows: number }): T
   // The WebGL renderer is attached only while the tab is on screen (setGl): Chromium allows about 16 live WebGL contexts
   // per page, so one per tab would run out with many tabs. Hidden tabs keep their buffer and render with the DOM renderer.
   const renderer: 'webgl' | 'dom' = 'dom';
-  const t: Tab = { id: tab.id, sessionId: tab.sessionId, cwd: tab.cwd, started: tab.started ?? Date.now(), alive: true, term, fit, pane, renderer, gl: null, glFailed: false };
+  const t: Tab = { id: tab.id, sessionId: currentSession(snap.successors, tab.sessionId), spawnId: tab.sessionId, cwd: tab.cwd, started: tab.started ?? Date.now(), alive: true, term, fit, pane, renderer, gl: null, glFailed: false };
 
   // Keys: Ctrl+C copies when text is selected (otherwise it goes through as an interrupt),
   // Ctrl+V pastes (the browser fires paste), Shift+Enter is a newline in Claude's input (Esc+Enter).
@@ -1711,7 +1713,9 @@ async function main(): Promise<void> {
   $('view-work-q').onclick = () => { view = 'work-q'; render(); };
   $('view-reports').onclick = () => { view = 'reports'; render(); };
 
-  ide.onSnapshot((s) => { snap = s; render(); if (!recent.hidden) renderRecent(); autoNameSessions(); syncNames(); });
+  /** After /clear a tab runs a new session: follow it, so the old id is no longer shown as the tab's. */
+  const followClears = () => { for (const t of tabs.values()) t.sessionId = currentSession(snap.successors ?? {}, t.spawnId); };
+  ide.onSnapshot((s) => { snap = s; followClears(); render(); if (!recent.hidden) renderRecent(); autoNameSessions(); syncNames(); });
   setInterval(syncNames, 3000); // an idle moment can come without a new snapshot (he clears his draft)
   ide.onLog((line) => logSent(line));
   ide.onOpenTicket((sid) => { openTicket = ticketKeyOf(sid); showSession(sid); });

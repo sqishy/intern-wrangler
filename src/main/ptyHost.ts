@@ -20,6 +20,11 @@ export interface PtyHostOptions {
   onTabsChanged?: (tabs: HostedTab[]) => void;
   /** Called when a tab's claude exits. */
   onExit?: (tab: HostedTab) => void;
+  /**
+   * The session running in a tab now, from the id it was started with (they differ after /clear: core/clears.ts). Everything
+   * PtyHost hands out carries the current id; the host itself keeps the first one.
+   */
+  currentSession?: (spawnId: string) => string;
   log?: (line: string) => void;
 }
 
@@ -71,10 +76,11 @@ export class PtyHost {
     this.client.on('exit', (id: string, code: number) => {
       this.opts.send('pty:exit', id, code);
       const t = this.client.tabs.find((x) => x.id === id);
-      if (t) this.opts.onExit?.({ ...t, alive: false });
+      if (t) this.opts.onExit?.({ ...this.cur(t), alive: false });
       if (this.forgetOnExit.delete(id)) this.client.forget(id);
     });
-    this.client.on('tabs', (tabs: TabInfo[]) => {
+    this.client.on('tabs', (raw: TabInfo[]) => {
+      const tabs = raw.map((t) => this.cur(t));
       this.opts.send('host:tabs', tabs);
       this.opts.onTabsChanged?.(tabs.filter((t) => t.alive));
     });
@@ -115,7 +121,7 @@ export class PtyHost {
         if (fresh) {
           // The host itself went away (it crashed or was killed): its sessions ended with it.
           for (const t of before) if (t.alive) this.opts.send('pty:exit', t.id, -1);
-          this.opts.send('host:restarted', before.filter((t) => t.alive).map((t) => ({ sessionId: t.sessionId, cwd: t.cwd })));
+          this.opts.send('host:restarted', before.filter((t) => t.alive).map((t) => ({ sessionId: this.cur(t).sessionId, cwd: t.cwd })));
         }
         break;
       } catch (e) {
@@ -160,7 +166,12 @@ export class PtyHost {
     return true;
   }
 
-  list(): HostedTab[] { return this.client.tabs; }
+  list(): HostedTab[] { return this.client.tabs.map((t) => this.cur(t)); }
+
+  private cur(t: TabInfo): TabInfo {
+    const id = this.opts.currentSession?.(t.sessionId) ?? t.sessionId;
+    return id === t.sessionId ? t : { ...t, sessionId: id };
+  }
   replay(id: string): Promise<string> { return this.client.replay(id); }
 
   /**
@@ -168,7 +179,7 @@ export class PtyHost {
    * or when the user forces it. Returns the live tabs it had, for resuming.
    */
   async updateHost(): Promise<{ sessionId: string; cwd: string }[]> {
-    const live = this.client.tabs.filter((t) => t.alive).map((t) => ({ sessionId: t.sessionId, cwd: t.cwd }));
+    const live = this.client.tabs.filter((t) => t.alive).map((t) => ({ sessionId: this.cur(t).sessionId, cwd: t.cwd }));
     const old = this.client.tabs;
     this.reconnecting = true; // this disconnect is planned
     const gone = new Promise<void>((r) => this.client.once('disconnected', () => r()));

@@ -14,6 +14,7 @@ import { FleetWatcher, defaultWatcherOptions, type Snapshot } from '../core/flee
 import { PtyHost, type HostedTab } from './ptyHost';
 import { PidChecker } from './procs';
 import { isRunning } from '../core/transcript';
+import { currentSession } from '../core/clears';
 import { closeDerived, closeTickets, fleetDir, markNameSynced, setIgnored, setName, setTags, writeOrder, pruneTickets, readLock, releaseSession, unlock, writeRoster, type RosterEntry } from '../fleet/store';
 import { CpuLog } from './cpuLog';
 import { startDevControl } from './devControl';
@@ -245,6 +246,7 @@ app.whenReady().then(async () => {
     send: (channel, ...args) => win?.webContents.send(channel, ...args),
     sessionArgs: flag('no-fleet') ? undefined : sessionArgs,
     onTabsChanged: rememberTabs,
+    currentSession: (id) => currentSession(lastSnapshot?.successors ?? {}, id),
     onExit: (tab) => releaseEnded(tab.sessionId, lastSnapshot?.sessions.find((s) => s.sessionId === tab.sessionId)?.title ?? tab.sessionId.slice(0, 8)),
   });
   const lastTime = previousTabs(); // read before any tab of this run overwrites it
@@ -259,7 +261,9 @@ app.whenReady().then(async () => {
   const watcher = new FleetWatcher({ ...defaultWatcherOptions(), orderFile: flag('dev-control') ? 'order-dev.json' : 'order.json',
     showTestSessions: !!flag('dev-control'), testFolders: [path.join(ROOT, 'scratch')], stalledAfterMs: Number(flagValue('stalled-min') ?? 10) * 60_000, pidAlive: pids.alive, claudeProcesses: pids.claudeProcesses });
   watcher.on('snapshot', (snap: Snapshot, initial: boolean) => {
+    const cleared = JSON.stringify(lastSnapshot?.successors ?? {}) !== JSON.stringify(snap.successors);
     lastSnapshot = snap;
+    if (cleared) rememberTabs(ptys.list().filter((t) => t.alive)); // after a /clear, a restart resumes the new session
     updateRoster(snap, new Set(ptys.list().filter((t) => t.alive).map((t) => t.sessionId)));
     // Sessions seen to end (SessionEnd hook) that still hold or wait for a resource.
     const involved = new Set(snap.resources.flatMap((r) => [r.holderId, ...r.queue.map((q) => q.id)]));
