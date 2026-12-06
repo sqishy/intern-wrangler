@@ -1,11 +1,12 @@
 // The fleet MCP server: one per session, over stdio (newline-delimited JSON-RPC 2.0).
 // Started by Claude Code from the --mcp-config the app writes for each hosted tab:  node out/fleet/mcp.js --session <id>
-// Tools: ask, close, rename, who, wait_for, done_waiting, lock, unlock, report. Rules for agents: docs/agent-rules.md.
+// Tools: ask, close, rename, who, wait_for, done_waiting, lock, unlock, report, build_request, build_done, build_cancel, builders. Rules for agents: docs/agent-rules.md.
 import * as path from 'node:path';
 import * as readline from 'node:readline';
 import { readClaudeSessions } from '../core/claudeSessions';
 import { currentSession } from '../core/clears';
 import { readSuccessors } from '../core/clearsFile';
+import { cancelBuild, finishBuild, lineOrder, readBuilders, requestBuild, reviewCount, runningCount, pausedBy, setLimits, tickBuilders, type BuildersFile } from './builders';
 import {
   cleanName, clearWait, closeTickets, createTicket, fleetDir, hasTag, lock, setName, readRoster, roundFor, setWait, unlock, writeReply,
   type ReportLink, type TicketKind,
@@ -86,7 +87,62 @@ export const TOOLS = [
       required: ['text'],
     },
   },
+  {
+    name: 'build_request',
+    description: 'Ask for a builder slot BEFORE starting a build: an agent building a Minecraft build in Blender, or placing buildings in the world. One call per build. Only a limited number of builds run at once across the fleet. Never blocks: answers "granted" (start the builder now), or the job\'s place in line plus a command to run in the background that exits when it may start. When the build is finished call build_done; if it is abandoned call build_cancel.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        what: { type: 'string', description: 'The build, e.g. "Tagwa market hall, concept b"' },
+        priority: { type: 'boolean', description: 'Put it at the front of the line. Only when it truly cannot wait its turn; give the reason.' },
+        reason: { type: 'string', description: 'Why it has priority (shown to the user)' },
+      },
+      required: ['what'],
+    },
+  },
+  {
+    name: 'build_done',
+    description: 'The build is finished: frees its builder slot and puts its review in the user\'s list. Give the full path of the build\'s HTML review page (pictures of the whole build and close-ups, each opening larger when clicked, with your questions beside them); do not also call `ask` for it. The answer names the review ticket: close it with `close` when the user has reviewed. Use no_review only when there is nothing for the user to look at.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        job: { type: 'string', description: 'The job id from build_request, e.g. "b-mxc1a2b3-4d5e"' },
+        page: { type: 'string', description: 'Full path of the HTML review page (C:/.../review.html), or a URL' },
+        title: { type: 'string', description: 'A few words for the review in his list (optional)' },
+        question: { type: 'string', description: 'What he should look at or decide (optional)' },
+        no_review: { type: 'boolean', description: 'Nothing for him to review (e.g. a placement you checked yourself)' },
+      },
+      required: ['job'],
+    },
+  },
+  {
+    name: 'build_cancel',
+    description: 'Take a build job off the builder list: leave the line, or give up the slot of a build that was abandoned or failed.',
+    inputSchema: { type: 'object', properties: { job: { type: 'string', description: 'The job id from build_request' } }, required: ['job'] },
+  },
+  {
+    name: 'builders',
+    description: 'Show the builder limit, the running builds, the line and the reviews waiting. Give `limit` and / or `review_backlog` to change them, ONLY when the user asks ("increase builders to 6", "review backlog off"). Lowering the limit stops no running build.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'number', description: 'How many builds may run at once' },
+        review_backlog: { description: 'How many finished builds may wait on his review before new builds stop starting: a number, or "off"', anyOf: [{ type: 'number' }, { type: 'string' }] },
+      },
+    },
+  },
 ];
+
+/** The builder list in words, for the tools' answers. */
+export function buildersText(s: BuildersFile, names: (id: string) => string = (id) => id.slice(0, 8)): string {
+  const p = pausedBy(s);
+  const lines = [`Builders: ${runningCount(s)} of ${s.limit} running. Reviews waiting on the user: ${reviewCount(s)}${s.review_limit === null ? ' (review backlog off)' : ` of ${s.review_limit}`}.` +
+    (p === 'reviews' ? ' New builds are paused until he has reviewed some.' : '')];
+  for (const j of s.jobs.filter((x) => x.state === 'running')) lines.push(`  running  ${j.id}  ${names(j.session_id)}  ${j.what}`);
+  lineOrder(s).forEach((j, i) => lines.push(`  #${i + 1} in line  ${j.id}  ${names(j.session_id)}  ${j.what}${j.priority ? `  [priority${j.reason ? `: ${j.reason}` : ''}]` : ''}`));
+  for (const j of s.jobs.filter((x) => x.state === 'review')) lines.push(`  in review  ${j.id}  ${names(j.session_id)}  ${j.what}  ${j.page ?? ''}`);
+  return lines.join('\n');
+}
 
 function text(t: string, isError = false) { return { content: [{ type: 'text', text: t }], ...(isError ? { isError: true } : {}) }; }
 
@@ -152,6 +208,45 @@ export function callTool(name: string, a: Record<string, unknown>, session = SES
       if (!r.released) return text(`You neither hold "${s('resource')}" nor wait for it.`);
       return text(r.next ? `Released. It went to session ${r.next}, next in line.` : 'Released. Nobody was waiting.');
     }
+    case 'build_request': {
+      if (!s('what')) return text('build_request needs what: the build.', true);
+      const r = requestBuild(dir, session, s('what'), a.priority === true, s('reason'));
+      if (r.granted) return text(`Granted: job ${r.job.id} has a builder slot (${r.running} of ${r.limit} running). Start the build now. When it is finished call build_done with job "${r.job.id}" and the path of its HTML review page; if it is abandoned call build_cancel.`);
+      const why = r.paused === 'reviews' ? `${r.reviews} finished builds wait on the user's review (the backlog is ${r.review_limit}), so no new build starts until he has reviewed some`
+        : `${r.running} of ${r.limit} builders are running`;
+      return text(`Job ${r.job.id} is #${r.position} in line: ${why}. Do NOT start this build yet.\n` +
+        `Run this as a background command (run_in_background) and end your turn or do other work; it exits when the build may start, and you will be woken:\n` +
+        `node "${CLI}" await-build ${r.job.id}\n` +
+        `To leave the line instead, call build_cancel with job "${r.job.id}".`);
+    }
+    case 'build_done': {
+      if (!s('job')) return text('build_done needs the job id from build_request.', true);
+      const r = finishBuild(dir, s('job'), { page: s('page') || undefined, title: s('title') || undefined, question: s('question') || undefined, noReview: a.no_review === true });
+      if (!r.ok) return text(`Not done: ${r.why}.`, true);
+      return text(`Slot freed.${r.ticket ? ` The review is in his list as ${r.ticket}: do not ask again for it; his reply comes as a normal message, and you close ${r.ticket} with \`close\` then.` : ''}` +
+        (r.started.length ? ` Next in line started: ${r.started.join(', ')}.` : ''));
+    }
+    case 'build_cancel': {
+      if (!s('job')) return text('build_cancel needs the job id.', true);
+      const j = cancelBuild(dir, s('job'));
+      if (!j) return text(`No build job ${s('job')}.`, true);
+      return text(j.state === 'queued' ? `${j.id} left the line.` : j.state === 'running' ? `${j.id} gave up its slot.` : `${j.id} is off the review backlog.`);
+    }
+    case 'builders': {
+      const o: { limit?: number; review_limit?: number | null } = {};
+      if (typeof a.limit === 'number' && Number.isFinite(a.limit)) o.limit = a.limit;
+      const rb = a.review_backlog;
+      if (typeof rb === 'number' && Number.isFinite(rb)) o.review_limit = rb;
+      else if (typeof rb === 'string' && rb.trim()) {
+        if (/^(off|none|no|0)$/i.test(rb.trim())) o.review_limit = null;
+        else if (/^\d+$/.test(rb.trim())) o.review_limit = Number(rb.trim());
+        else return text('review_backlog is a number or "off".', true);
+      }
+      if (o.review_limit === 0) o.review_limit = null;
+      const st = Object.keys(o).length ? setLimits(dir, o) : tickBuilders(dir);
+      const roster = readRoster(dir);
+      return text(buildersText(st, (id) => roster?.sessions.find((x) => x.id === id)?.title ?? id.slice(0, 8)));
+    }
     case 'report': {
       if (!s('text')) return text('report needs text.', true);
       const r = roundFor(dir, session, s('round') || undefined);
@@ -181,7 +276,7 @@ function handle(m: { id?: number | string; method?: string; params?: Record<stri
         protocolVersion: (m.params?.protocolVersion as string) ?? '2025-06-18',
         capabilities: { tools: {} },
         serverInfo: { name: 'fleet', version: '0.1.0' },
-        instructions: 'Fleet tools: ask the user through his waiting list, say what you wait on, and take turns on shared resources. Rules: docs/agent-rules.md in agent-ide.',
+        instructions: 'Fleet tools: ask the user through his waiting list, say what you wait on, take turns on shared resources, and take a builder slot (build_request) before every build. Rules: docs/agent-rules.md in agent-ide.',
       });
     case 'ping': return reply({});
     case 'tools/list': return reply({ tools: TOOLS });

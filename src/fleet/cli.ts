@@ -4,8 +4,13 @@
 //       background command: Claude Code wakes the agent when it exits. Exits 2 if the session is neither holder nor in line,
 //       3 on timeout.
 //   node out/fleet/cli.js lock <resource> --session <id> [--doing text] / unlock <resource> --session <id>   (scripts, tests)
+//   node out/fleet/cli.js await-build <job id> [--timeout-min 600]
+//       Exits 0 as soon as the build job has a builder slot (src/fleet/builders.ts); 2 if the job is gone, 3 on timeout. Each poll
+//       also brings the builder list up to date, so waiting jobs start without the app.
+//   node out/fleet/cli.js builders [--limit n] [--review-backlog n|off]    show or change the builder limit
 //   node out/fleet/cli.js status                    locks, lines and waits, as JSON
 //   node out/fleet/cli.js unlock <resource> --force  free a resource whose holder is stuck (gives it to the next in line)
+import { readBuilders, setLimits, tickBuilders } from './builders';
 import { fleetDir, listLocks, listWaits, lock, readLock, resourceKey, unlock } from './store';
 
 const argv = process.argv.slice(2);
@@ -35,8 +40,32 @@ function main(): void {
     tick();
     return;
   }
+  if (cmd === 'await-build' && what) {
+    const deadline = Date.now() + Number(opt('timeout-min') ?? 600) * 60_000;
+    const tick = () => {
+      let j;
+      try { j = tickBuilders(dir).jobs.find((x) => x.id === what); } catch { j = readBuilders(dir).jobs.find((x) => x.id === what); }
+      if (j?.state === 'running') {
+        console.log(`Build job ${what} ("${j.what}") has a builder slot now. Start the build. When it is finished call build_done with job "${what}" and its HTML review page.`);
+        process.exit(0);
+      }
+      if (!j || j.state !== 'queued') { console.log(`Build job ${what} is not in line (cancelled, or its session ended). Call build_request again.`); process.exit(2); }
+      if (Date.now() > deadline) { console.log(`Build job ${what} is still in line after the timeout. Run this command again to keep waiting.`); process.exit(3); }
+      setTimeout(tick, 2000);
+    };
+    tick();
+    return;
+  }
+  if (cmd === 'builders') {
+    const o: { limit?: number; review_limit?: number | null } = {};
+    if (opt('limit') !== undefined) o.limit = Number(opt('limit'));
+    const rb = opt('review-backlog');
+    if (rb !== undefined) o.review_limit = /^\d+$/.test(rb) && Number(rb) > 0 ? Number(rb) : null;
+    console.log(JSON.stringify(Object.keys(o).length ? setLimits(dir, o) : tickBuilders(dir), null, 1));
+    return;
+  }
   if (cmd === 'status') {
-    console.log(JSON.stringify({ locks: listLocks(dir), waits: listWaits(dir) }, null, 1));
+    console.log(JSON.stringify({ locks: listLocks(dir), waits: listWaits(dir), builders: readBuilders(dir) }, null, 1));
     return;
   }
   if (cmd === 'lock' && what && opt('session')) {

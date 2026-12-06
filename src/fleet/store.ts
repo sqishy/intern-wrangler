@@ -78,7 +78,7 @@ export function resourceKey(name: string): string {
 }
 
 /** Run fn while holding <locks>/.<key>.mutex (exclusive create). A mutex older than 10 s is taken as left over from a crash. */
-function withMutex<T>(dir: string, key: string, fn: () => T): T {
+export function withMutex<T>(dir: string, key: string, fn: () => T): T {
   const m = path.join(sub(dir, 'locks'), `.${key}.mutex`);
   for (let i = 0; ; i++) {
     try {

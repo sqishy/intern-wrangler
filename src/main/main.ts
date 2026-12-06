@@ -15,6 +15,7 @@ import { PtyHost, type HostedTab } from './ptyHost';
 import { PidChecker } from './procs';
 import { isRunning } from '../core/transcript';
 import { currentSession } from '../core/clears';
+import { bumpBuild, cancelBuild, releaseBuilds, setLimits, tickBuilders } from '../fleet/builders';
 import { closeDerived, closeTickets, fleetDir, markNameSynced, setIgnored, setName, setTags, writeOrder, pruneTickets, readLock, releaseSession, unlock, writeRoster, type RosterEntry } from '../fleet/store';
 import { CpuLog } from './cpuLog';
 import { startDevControl } from './devControl';
@@ -97,6 +98,8 @@ function releaseEnded(sessionId: string, name: string): void {
     if (r.held) logToUi(`${name} ended holding ${r.resource}: released${r.next ? ' to the next in line' : ''}.`);
     else logToUi(`${name} ended while in line for ${r.resource}: taken out of the line.`);
   }
+  const jobs = releaseBuilds(fleetDir(), sessionId);
+  if (jobs.length) logToUi(`${name} ended with ${jobs.length} build job${jobs.length === 1 ? '' : 's'} (running, in line or in review): taken off the builder list.`);
 }
 
 let rosterKey = '';
@@ -404,6 +407,12 @@ app.whenReady().then(async () => {
     const l = readLock(fleetDir(), resource);
     return unlock(fleetDir(), resource, l?.holder ?? '', true);
   });
+  // The builder limit (src/fleet/builders.ts): his changes from the Resources tab.
+  ipcMain.handle('builders:set', (_e, o: { limit?: number; review_limit?: number | null }) => { setLimits(fleetDir(), o); return true; });
+  ipcMain.handle('builders:cancel', (_e, job: string) => !!cancelBuild(fleetDir(), job));
+  ipcMain.handle('builders:bump', (_e, job: string) => bumpBuild(fleetDir(), job, 'bumped by the user'));
+  // Reviewed builds leave the backlog and waiting jobs start even when no session is polling.
+  setInterval(() => { try { tickBuilders(fleetDir()); } catch { /* next time */ } }, 5_000);
   pruneTickets(fleetDir(), 7 * 24 * 3600_000);
   ipcMain.handle('app:defaults', () => ({ cwd: DEFAULT_CWD, renderer: termRenderer }));
 

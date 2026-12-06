@@ -632,3 +632,27 @@ follow them. The host protocol is unchanged: the host still knows only the first
 
 A teammate that approves its lead's shutdown request exits right after; its transcript ends on that tool result
 (`toolUseResult.request_id` = `shutdown-...`) and its .meta.json never gets `finished`. Counted as done (src/core/subagents.ts).
+
+## Builder limit (2026-12-06)
+
+His ask: a limit on how many agents build at once (Minecraft builds in Blender, placing buildings in the world), changeable at any
+time, with a fair line and priority; to keep reviews from flooding him and token use down. `src/fleet/builders.ts`, tools
+`build_request`, `build_done`, `build_cancel`, `builders`; agent rule 10; the Builders card on the Resources tab.
+
+- `builders/state.json`: `{limit, review_limit: n|null, seq, pri_seq, last_grant: {session: seq}, jobs: [{id: b-..., session_id, what,
+  state: queued|running|review, priority, reason?, pri_order?, queued, started?, finished?, page?, ticket_id?}]}`. Changed only under the
+  `builders` mutex (`locks/.builders.mutex`). Starts at limit 4, review backlog 8 (his numbers).
+- Lowering the limit stops nothing: no job starts while `running >= limit`.
+- `build_done` needs an HTML review page that exists (or a URL), unless `no_review`. It makes a `review` ticket for the asking session
+  and the job stays as `review` until that ticket is closed (by the agent's `close`, or his Close); then it is dropped. While
+  `review` jobs >= `review_limit`, no job starts. `review_limit: null` = off (his overnight runs).
+- The line (`pickNext`): priority jobs in the order they got priority; then sessions with no build running before sessions with one;
+  among equals the session whose latest start is the oldest; a session's own jobs in queue order. His example (A queues four, B one
+  later) gives A B A A A. He ruled out "fewest running goes first" (B adding jobs one at a time must not starve A).
+- Nothing pushes: the state is brought up to date (`settle`) on every change, by each `fleet await-build <job>` poll (2 s) and by the
+  app every 5 s. So waiting jobs start with or without the app.
+- A session that ends has its jobs taken off (`releaseBuilds`, with the locks). After /clear the job keeps the old session id for its
+  turn in the line; `build_done` / `build_cancel` go by job id alone, so they still work.
+- Enforcement is by rule 10 only (a hook cannot tell a builder from another worker). The card shows running jobs with "Free".
+- Not checked: the Builders card has not been looked at in the running app (typecheck and tests only).
+

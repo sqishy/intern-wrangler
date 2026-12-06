@@ -252,6 +252,12 @@ button, input { font-family: inherit; }
 .res .line { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .res .line .pos { width: 18px; color: var(--muted); }
 .res .mono { font-family: var(--mono); font-weight: 600; }
+.res.builders .b-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; }
+.res.builders .b-step { display: flex; align-items: center; gap: 6px; }
+.res.builders .b-step strong { min-width: 26px; text-align: center; font-size: 15px; }
+.res .b-btn { padding: 2px 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--chip); color: #c9ccd1; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.res .b-btn:hover { border-color: #5a6070; color: #fff; }
+.res .b-pri { padding: 1px 7px; border-radius: 999px; background: #3a2d17; color: #f5c27a; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
 .empty-big { padding: 24px; border-radius: 10px; border: 1px dashed #3a3e45; color: var(--soft); font-size: 14px; }
 
 /* ended sessions behind a checkbox at the bottom of the Status column */

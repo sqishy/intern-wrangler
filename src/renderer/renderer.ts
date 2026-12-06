@@ -42,6 +42,9 @@ interface IdeApi extends LinkApi, ViewerApi {
   previousTabs(): Promise<{ sessionId: string; cwd: string }[]>;
   closeTicket(t: { sessionId: string; key: string; title: string; ticketId?: string }): Promise<boolean>;
   freeResource(resource: string): Promise<{ released: boolean; next: string | null }>;
+  setBuilders(o: { limit?: number; review_limit?: number | null }): Promise<boolean>;
+  cancelBuild(job: string): Promise<boolean>;
+  bumpBuild(job: string): Promise<boolean>;
   rename(sessionId: string, name: string): Promise<boolean>;
   nameSynced(sessionId: string, name: string): Promise<boolean>;
   postMessage(to: string, text: string): Promise<{ ok: boolean; detail: string }>;
@@ -93,7 +96,7 @@ const KIND_LABEL: Record<string, string> = { decision: 'Decision', permission: '
 // sessionId: the session running in the tab now; spawnId: the one it was started with (they differ after /clear, core/clears.ts).
 interface Tab { id: string; sessionId: string; spawnId: string; cwd: string; started: number; alive: boolean; term: Terminal; fit: FitAddon; pane: HTMLDivElement; renderer: 'webgl' | 'dom'; gl: WebglAddon | null; glFailed: boolean }
 const tabs = new Map<string, Tab>();
-let snap: Snapshot = { at: Date.now(), sessions: [], tickets: [], limits: [], chains: [], resources: [], names: [], messages: [], order: null, repos: [], reports: [], successors: {} };
+let snap: Snapshot = { at: Date.now(), builders: { limit: 0, review_limit: null, seq: 0, last_grant: {}, jobs: [], line: [] }, sessions: [], tickets: [], limits: [], chains: [], resources: [], names: [], messages: [], order: null, repos: [], reports: [], successors: {} };
 let selected: { kind: 'tab'; id: string } | { kind: 'external'; sessionId: string } | { kind: 'viewer' } | null = null;
 let openTicket: string | null = null; // key of the ticket shown in the question pane (one session can have several)
 /** The key of a session's oldest open ticket, for places that open "that session's question". */
@@ -1652,12 +1655,52 @@ function renderQueue(now: number): void {
     return card;
   });
 
+  // The builder limit: how many builds run at once, the line, and the finished builds waiting on his review.
+  const b = snap.builders;
+  const bRunning = b.jobs.filter((j) => j.state === 'running');
+  const bReview = b.jobs.filter((j) => j.state === 'review');
+  const bLine = b.line.map((id) => b.jobs.find((j) => j.id === id)).filter((j): j is NonNullable<typeof j> => !!j);
+  const reviewsFull = b.review_limit !== null && bReview.length >= b.review_limit;
+  const small = (label: string, title: string, fn: () => unknown) => {
+    const x = h('button', { type: 'button', class: 'b-btn', title }, label);
+    x.onclick = async () => { await fn(); };
+    return x;
+  };
+  const stepper = (label: string, value: string, down: () => unknown, up: () => unknown, extra?: HTMLElement) =>
+    h('div', { class: 'b-step' }, h('span', { class: 'cap' }, label), small('−', `Lower ${label.toLowerCase()}`, down), h('strong', {}, value), small('+', `Raise ${label.toLowerCase()}`, up), extra ?? null);
+  const jobRow = (j: (typeof b.jobs)[number], lead: string, when: number, ...acts: HTMLElement[]) => {
+    const s = snap.sessions.find((x) => x.sessionId === j.session_id);
+    return h('div', { class: 'line' }, h('span', { class: 'pos' }, lead), dot(STATES[s?.status ?? 'other']?.color ?? '#2a9d8f'),
+      h('span', { class: 'mono' }, nameFor(j.session_id, j.session_id.slice(0, 8))), h('span', { style: 'color:#aeb3bb' }, j.what),
+      j.priority && j.state === 'queued' ? h('span', { class: 'b-pri', title: j.reason ?? '' }, j.reason ? `priority: ${j.reason}` : 'priority') : null,
+      h('span', { class: 'muted', style: 'margin-left:auto;font-size:12px;white-space:nowrap' }, ago(when, now)), ...acts);
+  };
+  const group = (cap: string, empty: string, rows: HTMLElement[]) =>
+    h('div', { style: 'display:flex;flex-direction:column;gap:6px' }, h('span', { class: 'cap' }, cap), ...(rows.length ? rows : [h('span', { class: 'muted', style: 'font-size:13px' }, empty)]));
+  const buildersCard = h('article', { class: 'res builders' + (reviewsFull ? ' stuck' : '') },
+    h('div', { class: 'b-head' }, h('h3', {}, 'Builders'), h('span', { class: 'muted' }, `${bRunning.length} of ${b.limit} running`),
+      stepper('Limit', String(b.limit), () => ide.setBuilders({ limit: Math.max(0, b.limit - 1) }), () => ide.setBuilders({ limit: b.limit + 1 })),
+      stepper('Review backlog', b.review_limit === null ? 'off' : String(b.review_limit),
+        () => ide.setBuilders({ review_limit: b.review_limit === null ? 8 : Math.max(1, b.review_limit - 1) }),
+        () => ide.setBuilders({ review_limit: b.review_limit === null ? 8 : b.review_limit + 1 }),
+        small(b.review_limit === null ? 'Turn on' : 'Turn off', 'With the backlog off, builds keep starting however many wait on your review', () => ide.setBuilders({ review_limit: b.review_limit === null ? 8 : null })))),
+    reviewsFull ? h('p', { class: 'stuck-note' }, `New builds are paused: ${bReview.length} finished builds wait on your review (backlog ${b.review_limit}). Review some, raise the backlog or turn it off.`) : null,
+    group('Running', 'No build running', bRunning.map((j) => jobRow(j, '', j.started ?? j.queued,
+      small('Free', 'Take this slot back (the build is stuck or gone)', async () => { await ide.cancelBuild(j.id); logSent(`You freed the builder slot of "${j.what}".`); })))),
+    group('In line', 'No build waiting', bLine.map((j, i) => jobRow(j, `${i + 1}.`, j.queued,
+      ...(j.priority ? [] : [small('To front', 'Start this build next', () => ide.bumpBuild(j.id))]),
+      small('Remove', 'Take it out of the line', async () => { await ide.cancelBuild(j.id); logSent(`You removed "${j.what}" from the builder line.`); })))),
+    group('Waiting on your review', 'Nothing to review', bReview.map((j) => jobRow(j, '', j.finished ?? j.queued,
+      ...(j.page ? [small('Open page', j.page, () => (/^https?:/i.test(j.page!) ? ide.openUrl(j.page!) : ide.openPath(j.page!)))] : []),
+      small('Reviewed', 'Take it off the backlog (the question stays in your list until closed)', () => ide.cancelBuild(j.id))))));
+
   q.replaceChildren(sum,
     h('section', { 'aria-label': 'Waiting chains', style: 'display:flex;flex-direction:column;gap:10px' },
       h('div', {}, h('h2', {}, 'Who is waiting on whom'), h('p', { class: 'lead' }, 'Each waiting agent, followed to the end of its line. Blocked lines come first.')),
       ...(chains.length ? chains : [h('div', { class: 'empty-big' }, 'No session is waiting on another session or a resource.')])),
     h('section', { 'aria-label': 'Resources', style: 'display:flex;flex-direction:column;gap:10px' },
-      h('div', {}, h('h2', {}, 'Resources'), h('p', { class: 'lead' }, 'Things only one agent can use at a time: who has it, and who is in line.')),
+      h('div', {}, h('h2', {}, 'Resources'), h('p', { class: 'lead' }, 'The builder limit, and things only one agent can use at a time: who has it, and who is in line.')),
+      buildersCard,
       cards.length ? h('div', { class: 'res-grid' }, ...cards) : h('div', { class: 'empty-big' }, 'No resource has been locked yet.')));
 }
 

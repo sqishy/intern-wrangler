@@ -33,3 +33,11 @@ what you need. Keep to these rules.
 9. **Status reports.** A message starting `[Status report r-...]` is the user asking every session for an update. Finish the step you
    are on, then call the fleet tool `report` with that round: what you finished, what you are doing, what is next, anything stuck or
    waiting on them, in short Markdown, with images, artifacts and files worth seeing in `links` (full paths or URLs). Then carry on.
+10. **Builds take a builder slot.** Before an agent starts building a Minecraft build in Blender, or placing buildings in the world,
+   call `build_request` (one call per build, saying what it is). Granted: start it. In line: do not start it; run the command it
+   gives you as a background command and you are woken when the build may start (the session that asked holds that wait, not a
+   subagent). When the build is finished call `build_done` with the job id and the full path of its HTML review page (the whole build
+   and close-ups, each picture opening larger when clicked, your questions beside them): that frees the slot and puts the review in
+   their list, so do not also `ask` for it; `close` that ticket when they have reviewed. A build that is abandoned or fails gives
+   its slot back with `build_cancel`. Ask for `priority` only when a build truly cannot wait its turn, with the reason. Change the
+   limit or the review backlog (`builders`) only when the user says so. Never start a build without a granted slot.

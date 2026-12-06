@@ -31,3 +31,10 @@ Open work only, in the format of docs/TODO-FORMAT.md (the Queue tab reads it). F
   would take the host with it. A tiny native or PowerShell/WMI starter could avoid that.
 - [ ] Release locks of hosted sessions that end while the app is closed
   Today they are released only when the app next sees their SessionEnd.
+
+## Builder limit
+
+- [ ] Look at the Builders card in the running app
+  Built 2026-12-06 with typecheck and tests only (docs/NOTES.md "Builder limit"). After the app is rebuilt and restarted: check the card
+  on the Resources tab (limit and review backlog steppers, Free / To front / Remove / Open page / Reviewed), and one live queue hand-over.
+
