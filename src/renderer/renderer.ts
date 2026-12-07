@@ -1347,15 +1347,21 @@ function renderSprint(): void {
   const sp = snap.sprint.sprint;
   const open = h('button', { type: 'button', class: 'link', title: snap.sprint.file }, 'sprint.md');
   open.onclick = () => openMarkdown(snap.sprint.file);
-  const head = h('div', {}, h('h2', {}, sp?.title || 'Sprint'),
-    h('p', { class: 'lead' }, "This week's objectives, kept by the sessions in ", open, '. Cost: rough share of a weekly usage limit.'), mirrorLine());
+  // Side column (like Workspace's Status): the filters, totals, goals to jump to, the file and the phone page. The list scrolls beside it.
+  const side = h('aside', { class: 'sp-side', 'aria-label': 'Sprint settings' }, h('h2', {}, 'Sprint'));
+  const main = h('div', { class: 'sp-main' }, h('div', {}, h('h2', {}, sp?.title || 'Sprint'),
+    h('p', { class: 'lead' }, "This week's objectives, kept by the sessions. Cost: rough share of a weekly usage limit.")));
+  const fileLine = h('p', { class: 'sp-side-line' }, 'File: ', open);
   if (!sp) {
-    box.replaceChildren(head, h('p', { class: 'empty' }, 'No sprint yet. Ask a session to plan this week\'s sprint: it writes sprint.md in the format of docs/SPRINT-FORMAT.md.'));
+    side.append(fileLine, mirrorLine() ?? '');
+    main.append(h('p', { class: 'empty' }, 'No sprint yet. Ask a session to plan this week\'s sprint: it writes sprint.md in the format of docs/SPRINT-FORMAT.md.'));
+    box.replaceChildren(side, main);
     return;
   }
   const sessionByName = (n: string) => running.find((r) => r.name === n || r.view?.address === n || r.view?.claudeTitle === n);
   let all = 0, done = 0, left = 0;
   const goals: HTMLElement[] = [];
+  const jumps: { name: string; d: number; n: number; sec: HTMLElement }[] = [];
   for (const g of sp.goals) {
     const n = g.items.length;
     const d = g.items.filter((i) => i.state === 'done' || i.state === 'skip').length;
@@ -1369,6 +1375,7 @@ function renderSprint(): void {
     const bar = h('div', { class: 'sp-prog' }, h('i', {}));
     (bar.firstChild as HTMLElement).style.width = `${n ? Math.round((100 * d) / n) : 0}%`;
     const sec = h('section', { class: 'sp-sec', 'aria-label': g.name }, hd, bar);
+    jumps.push({ name: g.name, d, n, sec });
     if (!folded) {
       const items = g.items.map((it, pos) => ({ it, pos })).sort((a, b) => SPRINT_RANK[a.it.state] - SPRINT_RANK[b.it.state] || a.pos - b.pos)
         .map((x) => x.it).filter((i) => !(sprintHide.done && (i.state === 'done' || i.state === 'skip')) && !(sprintHide.todo && i.state === 'todo'));
@@ -1384,13 +1391,19 @@ function renderSprint(): void {
     return h('label', { class: 'sp-check' }, cb, label);
   };
   const weekLeft = week ? Math.max(0, 100 - week.pct) : null;
-  const total = h('span', { class: 'sp-total' }, `${done} of ${all} done · ${pctText(left)} of a week planned`);
-  if (weekLeft !== null) {
-    const w = h('span', { class: left > weekLeft ? 'sp-over' : '' }, ` · ${weekLeft}% of this week's limit left`);
-    total.append(w);
-  }
-  const mis = sp.misfits.length ? h('span', { class: 'td-misfits', title: sp.misfits.slice(0, 12).map((m) => `line ${m.line}: ${m.why}`).join('\n') }, `${sp.misfits.length} line${sp.misfits.length === 1 ? '' : 's'} don't fit the format`) : null;
-  box.replaceChildren(head, h('div', { class: 'sp-bar' }, check('done', 'Hide done'), check('todo', 'Hide to do'), total, mis), ...goals);
+  const totals = h('div', { class: 'sp-totals' }, h('div', { class: 'sp-big' }, `${done} of ${all} done`), h('div', {}, `${pctText(left)} of a week still planned`),
+    weekLeft !== null ? h('div', { class: left > weekLeft ? 'sp-over' : '' }, `${weekLeft}% of this week's limit left`) : null);
+  const mis = sp.misfits.length ? h('p', { class: 'td-misfits', title: sp.misfits.slice(0, 12).map((m) => `line ${m.line}: ${m.why}`).join('\n') }, `${sp.misfits.length} line${sp.misfits.length === 1 ? '' : 's'} don't fit the format`) : null;
+  const goalList = h('div', { class: 'sp-jumps' }, h('h3', {}, 'Goals'), ...jumps.map((j) => {
+    const b = h('button', { type: 'button', class: 'sp-jump' + (j.d === j.n ? ' all' : '') }, h('span', { class: 'n' }, j.name), h('span', { class: 'c' }, `${j.d}/${j.n}`));
+    b.onclick = () => { if (sprintFolded.delete(j.name)) { localStorage.setItem('sprintFolded', JSON.stringify([...sprintFolded])); render(); } document.querySelector(`.sp-sec[aria-label="${CSS.escape(j.name)}"]`)?.scrollIntoView({ block: 'start' }); };
+    return b;
+  }));
+  side.append(totals, h('div', { class: 'sp-checks' }, check('done', 'Hide done'), check('todo', 'Hide to do')), goalList, fileLine, mirrorLine() ?? '', mis ?? '');
+  main.append(...goals);
+  const scroll = (box.querySelector('.sp-main') as HTMLElement | null)?.scrollTop ?? 0;
+  box.replaceChildren(side, main);
+  main.scrollTop = scroll;
 }
 // The optional push to his phone page (src/main/sprintMirror.ts): nothing when it is off.
 function mirrorLine(): HTMLElement | null {
