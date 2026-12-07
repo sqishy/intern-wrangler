@@ -1,6 +1,6 @@
 # To do
 
-Open work only, in the format of docs/TODO-FORMAT.md (the Queue tab reads it). Finished work goes in docs/NOTES.md and git.
+Open work only, in the format of docs/TODO-FORMAT.md (the Todo tab reads it). Finished work goes in docs/NOTES.md and git.
 
 ## Performance
 

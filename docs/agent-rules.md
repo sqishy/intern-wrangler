@@ -25,11 +25,11 @@ what you need. Keep to these rules.
 7. **Keep a task list of big tasks only.** One task per whole feature, build or job they asked for (e.g. "task queue tab", "Solcruz
    station build"), never the steps inside it (no "read the file", "run tests", "commit"). Their words (2026-12-02): "I'd prefer just
    big tasks. full features or builds really". Use the task tools (TaskCreate, TaskUpdate), mark the one you are on `in_progress`,
-   and delete each when it is done. Their Queue tab shows every session's open tasks, the current one on top.
+   and delete each when it is done. Their Todo tab shows every session's open tasks, the current one on top.
 8. **Keep the repo's TODO.md in the format of docs/TODO-FORMAT.md** (in agent-ide's repo; the same format in every repo). When you
    start a task in it, add `[doing: <your name>]` (your messaging name, as `who` shows it) to its line; remove the tag when you stop;
    delete the whole task when it is done. Areas are `## ` headings, tasks are `- [ ] Title [tags]` lines with details indented two
-   spaces under them; nothing else at column 0. Their Queue tab shows each repo's list and counts the lines that break the format.
+   spaces under them; nothing else at column 0. Their Todo tab shows each repo's list and counts the lines that break the format.
 9. **Status reports.** A message starting `[Status report r-...]` is the user asking every session for an update. Finish the step you
    are on, then call the fleet tool `report` with that round: what you finished, what you are doing, what is next, anything stuck or
    waiting on them, in short Markdown, with images, artifacts and files worth seeing in `links` (full paths or URLs). Then carry on.
