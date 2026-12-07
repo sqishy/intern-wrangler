@@ -8,6 +8,7 @@ import { TERMINAL_OPTIONS, TERMINAL_THEME, loadTerminalFont } from './termTheme'
 import type { Snapshot, SessionView } from '../core/fleetWatcher';
 import type { FeedItem } from '../core/messages';
 import type { RepoTodo } from '../core/repoTodos';
+import type { SprintItem, SprintState } from '../core/sprint';
 import type { RoundFile } from '../fleet/store';
 import type { Ticket } from '../core/transcript';
 import { formatContext, formatReset, type ContextUse, type Level } from '../core/usage';
@@ -96,7 +97,7 @@ const KIND_LABEL: Record<string, string> = { decision: 'Decision', permission: '
 // sessionId: the session running in the tab now; spawnId: the one it was started with (they differ after /clear, core/clears.ts).
 interface Tab { id: string; sessionId: string; spawnId: string; cwd: string; started: number; alive: boolean; term: Terminal; fit: FitAddon; pane: HTMLDivElement; renderer: 'webgl' | 'dom'; gl: WebglAddon | null; glFailed: boolean }
 const tabs = new Map<string, Tab>();
-let snap: Snapshot = { at: Date.now(), builders: { limit: 0, review_limit: null, seq: 0, last_grant: {}, jobs: [], line: [] }, sessions: [], tickets: [], limits: [], chains: [], resources: [], names: [], messages: [], order: null, repos: [], reports: [], successors: {} };
+let snap: Snapshot = { at: Date.now(), builders: { limit: 0, review_limit: null, seq: 0, last_grant: {}, jobs: [], line: [] }, sessions: [], tickets: [], limits: [], chains: [], resources: [], names: [], messages: [], order: null, repos: [], sprint: { file: '', sprint: null, mtime: 0 }, reports: [], successors: {} };
 let selected: { kind: 'tab'; id: string } | { kind: 'external'; sessionId: string } | { kind: 'viewer' } | null = null;
 let openTicket: string | null = null; // key of the ticket shown in the question pane (one session can have several)
 /** The key of a session's oldest open ticket, for places that open "that session's question". */
@@ -1192,7 +1193,7 @@ function setupSplitter(): void {
 }
 
 // ---------- Resources tab (was Queue; renamed by him 2026-12-02) ----------
-let view: 'work' | 'queue' | 'msgs' | 'work-q' | 'reports' = 'work';
+let view: 'work' | 'queue' | 'msgs' | 'work-q' | 'sprint' | 'reports' = 'work';
 
 function waitText(w: NonNullable<SessionView['waitsOn']>): string {
   if (w.type === 'resource') {
@@ -1318,6 +1319,92 @@ function repoSection(repo: RepoTodo, running: Row[]): HTMLElement {
     sec.append(list);
   }
   return sec;
+}
+
+// ---------- Sprint tab (the week's objectives; his ask 2026-12-07, after the Dauit page's To-do tab) ----------
+// ~/.claude/fleet/sprint.md (docs/SPRINT-FORMAT.md): goals as foldable sections with "d of n" and a progress bar, each item with a
+// state badge and its cost (rough % of a weekly limit), the remaining cost set against the week's usage left. Details on click.
+const SPRINT_LABEL: Record<SprintState, string> = { done: 'done', doing: 'doing', waits: 'waits', todo: 'to do', skip: 'skipped' };
+const SPRINT_RANK: Record<SprintState, number> = { done: 0, skip: 0, doing: 1, waits: 2, todo: 3 };
+const sprintOpen = new Set<number>(); // lines of items whose details are shown
+const sprintFolded = new Set<string>(JSON.parse(localStorage.getItem('sprintFolded') ?? '[]') as string[]);
+let sprintHide = JSON.parse(localStorage.getItem('sprintHide') ?? '{"done":false,"todo":false}') as { done: boolean; todo: boolean };
+let sprintSig = '';
+const pctText = (x: number) => `~${Math.round(x * 10) / 10}%`;
+function renderSprint(): void {
+  const box = $('sprint-view');
+  box.hidden = view !== 'sprint';
+  if (view !== 'sprint') return;
+  const running = applyOrder(rows()).filter((r) => r.running && r.view);
+  const week = snap.limits.find((l) => l.key === 'seven_day');
+  const sig = JSON.stringify([snap.sprint.mtime, running.map((r) => [r.key, r.name]), week?.pct, [...sprintOpen], [...sprintFolded], sprintHide]);
+  if (sig === sprintSig) return;
+  sprintSig = sig;
+  const sp = snap.sprint.sprint;
+  const open = h('button', { type: 'button', class: 'link', title: snap.sprint.file }, 'sprint.md');
+  open.onclick = () => openMarkdown(snap.sprint.file);
+  const head = h('div', {}, h('h2', {}, sp?.title || 'Sprint'),
+    h('p', { class: 'lead' }, "This week's objectives, kept by the sessions in ", open, '. Cost: rough share of a weekly usage limit.'));
+  if (!sp) {
+    box.replaceChildren(head, h('p', { class: 'empty' }, 'No sprint yet. Ask a session to plan this week\'s sprint: it writes sprint.md in the format of docs/SPRINT-FORMAT.md.'));
+    return;
+  }
+  const sessionByName = (n: string) => running.find((r) => r.name === n || r.view?.address === n || r.view?.claudeTitle === n);
+  let all = 0, done = 0, left = 0;
+  const goals: HTMLElement[] = [];
+  for (const g of sp.goals) {
+    const n = g.items.length;
+    const d = g.items.filter((i) => i.state === 'done' || i.state === 'skip').length;
+    const gl = g.items.reduce((a, i) => a + (i.state === 'done' || i.state === 'skip' ? 0 : i.cost ?? 0), 0);
+    all += n; done += d; left += gl;
+    const folded = sprintFolded.has(g.name);
+    const hd = h('button', { type: 'button', class: 'sp-goal', 'aria-expanded': String(!folded) },
+      h('span', { class: 'caret', 'aria-hidden': 'true' }, folded ? '▸' : '▾'), h('span', { class: 'sp-goal-name' }, g.name),
+      h('span', { class: 'sp-goal-count' }, `${d} of ${n}${gl ? ` · ${pctText(gl)} left` : ''}`));
+    hd.onclick = () => { if (folded) sprintFolded.delete(g.name); else sprintFolded.add(g.name); localStorage.setItem('sprintFolded', JSON.stringify([...sprintFolded])); render(); };
+    const bar = h('div', { class: 'sp-prog' }, h('i', {}));
+    (bar.firstChild as HTMLElement).style.width = `${n ? Math.round((100 * d) / n) : 0}%`;
+    const sec = h('section', { class: 'sp-sec', 'aria-label': g.name }, hd, bar);
+    if (!folded) {
+      const items = g.items.map((it, pos) => ({ it, pos })).sort((a, b) => SPRINT_RANK[a.it.state] - SPRINT_RANK[b.it.state] || a.pos - b.pos)
+        .map((x) => x.it).filter((i) => !(sprintHide.done && (i.state === 'done' || i.state === 'skip')) && !(sprintHide.todo && i.state === 'todo'));
+      for (const it of items) sec.append(sprintRow(it, sessionByName));
+      if (!items.length) sec.append(h('p', { class: 'wq-empty' }, n ? 'All hidden.' : 'No items.'));
+    }
+    goals.push(sec);
+  }
+  const check = (key: 'done' | 'todo', label: string) => {
+    const cb = h('input', { type: 'checkbox' }) as HTMLInputElement;
+    cb.checked = sprintHide[key];
+    cb.onchange = () => { sprintHide = { ...sprintHide, [key]: cb.checked }; localStorage.setItem('sprintHide', JSON.stringify(sprintHide)); render(); };
+    return h('label', { class: 'sp-check' }, cb, label);
+  };
+  const weekLeft = week ? Math.max(0, 100 - week.pct) : null;
+  const total = h('span', { class: 'sp-total' }, `${done} of ${all} done · ${pctText(left)} of a week planned`);
+  if (weekLeft !== null) {
+    const w = h('span', { class: left > weekLeft ? 'sp-over' : '' }, ` · ${weekLeft}% of this week's limit left`);
+    total.append(w);
+  }
+  const mis = sp.misfits.length ? h('span', { class: 'td-misfits', title: sp.misfits.slice(0, 12).map((m) => `line ${m.line}: ${m.why}`).join('\n') }, `${sp.misfits.length} line${sp.misfits.length === 1 ? '' : 's'} don't fit the format`) : null;
+  box.replaceChildren(head, h('div', { class: 'sp-bar' }, check('done', 'Hide done'), check('todo', 'Hide to do'), total, mis), ...goals);
+}
+function sprintRow(it: SprintItem, sessionByName: (n: string) => Row | undefined): HTMLElement {
+  const shown = sprintOpen.has(it.line);
+  const you = it.state === 'waits' && it.waits?.toLowerCase() === 'user';
+  const badge = h('b', { class: `sp-badge b-${you ? 'you' : it.state}` }, you ? 'needs you' : SPRINT_LABEL[it.state]);
+  const who = it.doing ? sessionByName(it.doing) : undefined;
+  const doing = it.doing && it.state !== 'done' ? h('button', { type: 'button', class: 'td-doing', title: who ? 'Open this session' : 'No running session has this name' }, `▶ ${it.doing}`) : null;
+  if (doing && who) doing.onclick = (e) => { e.stopPropagation(); goToSession(who.key); };
+  if (doing && !who) doing.setAttribute('disabled', '');
+  const waits = it.waits && !you && it.state !== 'done' ? h('span', { class: 'td-waits' }, `on ${it.waits}`) : null;
+  const row = h('div', { class: `sp-item ${it.state}`, role: 'button', tabindex: '0', 'aria-expanded': String(shown) },
+    h('div', { class: 'sp-line' }, badge, h('span', { class: 'sp-text' }, it.title), doing, waits, it.details ? h('span', { class: 'sp-more', 'aria-hidden': 'true' }, '…') : null,
+      h('em', { class: 'sp-cost' }, it.cost ? pctText(it.cost) : '')),
+    shown && it.details ? h('div', { class: 'td-details' }, ...linkifyText(it.details, links, null, logSent)) : null);
+  const toggle = () => { if (shown) sprintOpen.delete(it.line); else sprintOpen.add(it.line); render(); };
+  row.onclick = (e) => { if (!(e.target as HTMLElement).closest('a, button')) toggle(); };
+  row.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } };
+  return row;
 }
 
 // ---------- Reports tab (status reports; between Queue and Resources, his idea 2026-12-03) ----------
@@ -1574,13 +1661,14 @@ function renderQueue(now: number): void {
   const badge = $('queue-badge');
   badge.hidden = blockedN === 0;
   badge.textContent = `${blockedN} blocked`;
-  for (const v of ['work', 'queue', 'msgs', 'work-q', 'reports'] as const) {
+  for (const v of ['work', 'queue', 'msgs', 'work-q', 'sprint', 'reports'] as const) {
     $(`view-${v}`).classList.toggle('on', view === v);
     $(`view-${v}`).setAttribute('aria-selected', String(view === v));
   }
   $('work-view').hidden = view !== 'work';
   renderMessages(now);
   renderWorkQueue();
+  renderSprint();
   renderReports(now);
   const q = $('queue-view');
   q.hidden = view !== 'queue';
@@ -1765,6 +1853,7 @@ async function main(): Promise<void> {
   $('view-queue').onclick = () => { view = 'queue'; render(); };
   $('view-msgs').onclick = () => { view = 'msgs'; render(); };
   $('view-work-q').onclick = () => { view = 'work-q'; render(); };
+  $('view-sprint').onclick = () => { view = 'sprint'; render(); };
   $('view-reports').onclick = () => { view = 'reports'; render(); };
 
   /** After /clear a tab runs a new session: follow it, so the old id is no longer shown as the tab's. */

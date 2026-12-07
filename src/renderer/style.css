@@ -195,7 +195,7 @@ button, input { font-family: inherit; }
 .wq-empty { margin: 4px 6px; font-size: 12px; color: var(--muted); }
 .td-repo { display: flex; flex-direction: column; gap: 2px; padding: 12px; border-radius: 10px; background: var(--bar); border: 1px solid var(--line); }
 .td-title { display: flex; align-items: baseline; gap: 6px; margin: 0 0 6px; }
-.td-title .link { font: inherit; font-size: 12px; text-transform: none; letter-spacing: 0; color: var(--blue); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
+.td-title .link, .sprint .lead .link { font: inherit; font-size: 12px; text-transform: none; letter-spacing: 0; color: var(--blue); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
 .td-misfits { margin-left: auto; font-size: 11px; font-weight: 400; text-transform: none; letter-spacing: 0; color: #e06c9f; }
 .td-list { display: flex; flex-direction: column; gap: 2px; margin: 0 0 6px 16px; }
 .td-task { padding: 5px 8px; border-radius: 6px; cursor: pointer; }
@@ -329,3 +329,31 @@ button, input { font-family: inherit; }
 .rp-thumb img { width: 140px; height: 96px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); background: var(--term); }
 .rp-thumb span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rp-skipped { font-size: 12px; margin: -12px 0 0; }
+
+/* Sprint tab (the week's objectives, ~/.claude/fleet/sprint.md) */
+.sprint { max-width: 960px; gap: 14px; }
+.sp-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; font-size: 13px; color: var(--soft); }
+.sp-check { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.sp-total { margin-left: auto; color: var(--muted); }
+.sp-over { color: var(--amber); }
+.sp-sec { display: flex; flex-direction: column; }
+.sp-goal { display: flex; align-items: baseline; gap: 8px; padding: 10px 2px 6px; border: 0; background: none; color: var(--text); cursor: pointer; text-align: left; }
+.sp-goal .caret { width: 12px; color: var(--muted); font-size: 13px; }
+.sp-goal-name { font-size: 15px; font-weight: 600; }
+.sp-goal-count { margin-left: auto; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.sp-prog { height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; margin-bottom: 4px; }
+.sp-prog i { display: block; height: 100%; background: #4ec98a; }
+.sp-item { padding: 6px 4px; border-bottom: 1px solid var(--line2); cursor: pointer; }
+.sp-item:hover { background: var(--sel); }
+.sp-line { display: flex; align-items: center; gap: 10px; font-size: 13.5px; }
+.sp-text { min-width: 0; }
+.sp-item.done .sp-text, .sp-item.skip .sp-text { color: var(--muted); text-decoration: line-through; }
+.sp-more { color: var(--muted); }
+.sp-cost { margin-left: auto; flex: none; font-style: normal; font-size: 11px; color: var(--muted); padding-left: 8px; }
+.sp-badge { flex: none; width: 74px; box-sizing: border-box; text-align: center; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+.b-done { background: #1f3326; color: #4ec98a; }
+.b-doing { background: #3a2516; color: #f5a04a; }
+.b-todo { background: var(--line); color: var(--muted); }
+.b-waits { background: none; color: #6aa8f0; border: 1px solid #6aa8f0; }
+.b-you { background: #4a3c10; color: #f0cf6a; }
+.b-skip { background: none; color: var(--muted); border: 1px dashed var(--line); }

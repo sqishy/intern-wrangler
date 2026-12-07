@@ -18,13 +18,13 @@ const TASK = /^- \[ \] (.*)$/;
 const TAG = /\s*\[([a-z]+)(?::\s*([^\]]*))?\]\s*$/i;
 
 /** "Title [doing: X] [parked]" -> title and tags (read from the end); unknown tags are reported. */
-export function parseTaskLine(text: string): { title: string; tags: Record<string, string | true>; unknown: string[] } {
+export function parseTaskLine(text: string, known: readonly string[] = ['doing', 'waits', 'parked', 'since']): { title: string; tags: Record<string, string | true>; unknown: string[] } {
   const tags: Record<string, string | true> = {};
   const unknown: string[] = [];
   let rest = text.trimEnd();
   for (let m = TAG.exec(rest); m; m = TAG.exec(rest)) {
     const key = m[1].toLowerCase();
-    if (['doing', 'waits', 'parked', 'since'].includes(key)) tags[key] = m[2] !== undefined ? m[2].trim() : true;
+    if (known.includes(key)) tags[key] = m[2] !== undefined ? m[2].trim() : true;
     else unknown.push(m[0].trim());
     rest = rest.slice(0, m.index).trimEnd();
   }

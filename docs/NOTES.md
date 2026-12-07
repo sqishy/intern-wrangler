@@ -656,3 +656,10 @@ time, with a fair line and priority; to keep reviews from flooding him and token
 - Enforcement is by rule 10 only (a hook cannot tell a builder from another worker). The card shows running jobs with "Free".
 - Not checked: the Builders card has not been looked at in the running app (typecheck and tests only).
 
+
+## Sprint tab (2026-12-07)
+
+- Reads `fleetDir/sprint.md` through the watcher's `opts.fleetDir`, which is always `~/.claude/fleet`: `AGENT_IDE_FLEET_DIR` (used by
+  `store.fleetDir()`) does not move it. To look at a sample in the dev app, copy one to `~/.claude/fleet/sprint.md` briefly and remove it.
+- Polled with `fs.watchFile` (1.5 s) like TODO.md, so the file may be created after the app starts.
+- Item order inside a goal copies the Dauit page: done and skipped first, then doing, waits, to do; file order within each.

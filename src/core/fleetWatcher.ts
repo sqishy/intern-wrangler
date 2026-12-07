@@ -18,6 +18,7 @@ import { writeSuccessors } from './clearsFile';
 import { readClaudeSessions } from './claudeSessions';
 import { openTasks, type TaskItem } from './tasks';
 import { gitRoot, readRepoTodo, type RepoTodo } from './repoTodos';
+import { readSprint, type SprintView } from './sprint';
 import { buildFeed, type FeedItem, type MsgLog } from './messages';
 import { buildQueue, type Chain, type QSession, type ResourceView } from './queue';
 import { accountLimits, contextLevelFor, parseStatusSnapshot, pickContext, type ContextUse, type Level, type LimitView, type StatusSnapshot } from './usage';
@@ -118,6 +119,8 @@ export interface Snapshot { at: number; builders: BuildersView; sessions: Sessio
   order: string[] | null;
   /** The repos running sessions work in, with their TODO.md (docs/TODO-FORMAT.md), in the order first seen. */
   repos: RepoTodo[];
+  /** The week's sprint (fleetDir/sprint.md, docs/SPRINT-FORMAT.md); sprint null while the file does not exist. */
+  sprint: SprintView;
   /** Status report rounds (the Reports tab), newest first, at most 10. */
   reports: RoundView[];
   /** /clear links, old session id -> the one started in its process (src/core/clears.ts): hosted tabs follow them. */
@@ -200,6 +203,7 @@ export class FleetWatcher extends EventEmitter {
     this.stateWatcher?.close();
     this.tasksWatcher?.close();
     for (const f of this.watchedTodos) fs.unwatchFile(f);
+    if (this.sprintWatched) fs.unwatchFile(path.join(this.opts.fleetDir, 'sprint.md'));
     if (this.timer) clearTimeout(this.timer);
     if (this.subagentTimer) clearTimeout(this.subagentTimer);
     if (this.rescanTimer) clearInterval(this.rescanTimer);
@@ -463,7 +467,7 @@ export class FleetWatcher extends EventEmitter {
     for (const v of sessions) if (q.blocked.has(v.sessionId) && v.status !== 'ended') v.status = 'blocked';
     return { at: now, builders: this.builders, sessions, tickets, limits: accountLimits(this.statusSnaps.values(), now), chains: q.chains, resources: q.resources,
       names: this.names.map((n) => ({ sessionId: n.session_id, name: n.name, pending: n.claude === 'pending' })),
-      messages: this.feed(sessions), order: this.order, repos: this.repos(sessions), reports: this.reports, successors: Object.fromEntries(this.clears.next) };
+      messages: this.feed(sessions), order: this.order, repos: this.repos(sessions), sprint: this.sprint(), reports: this.reports, successors: Object.fromEntries(this.clears.next) };
   }
 
   /**
@@ -524,12 +528,19 @@ export class FleetWatcher extends EventEmitter {
     return roots.map(readRepoTodo);
   }
 
+  private sprintWatched = false;
+  private sprint(): SprintView {
+    const f = path.join(this.opts.fleetDir, 'sprint.md');
+    if (!this.sprintWatched) { this.sprintWatched = true; fs.watchFile(f, { interval: 1500 }, () => this.schedule()); }
+    return readSprint(f);
+  }
+
   private publish(now: number, force: boolean): void {
     const snap = this.snapshot(now);
     // Skip identical snapshots (ignoring time) so the renderer only redraws on change; a forced publish
     // still goes out so "since" labels and the stalled clock move.
     const key = JSON.stringify(snap.sessions.map((s) => [s.sessionId, s.status, s.subagents, s.address, s.tags, s.tasks, s.liveness, s.lastActivity, s.title, s.currentTool, s.context?.tokens, s.context?.pct])) +
-      JSON.stringify(snap.tickets.map((t) => [t.key, t.kind, t.since])) + JSON.stringify(snap.limits) + JSON.stringify(snap.names) + JSON.stringify(snap.order) + JSON.stringify(snap.repos.map((r) => [r.root, r.mtime])) + JSON.stringify(snap.reports.map((r) => [r.id, r.asked.map((a) => a.delivery), r.compile, r.replies.map((x) => x.at), r.report?.length])) + JSON.stringify(snap.messages.map((m) => [m.key, m.status, m.flags.length, !!m.ignored])) +
+      JSON.stringify(snap.tickets.map((t) => [t.key, t.kind, t.since])) + JSON.stringify(snap.limits) + JSON.stringify(snap.names) + JSON.stringify(snap.order) + JSON.stringify(snap.repos.map((r) => [r.root, r.mtime])) + JSON.stringify(snap.sprint.mtime) + JSON.stringify(snap.reports.map((r) => [r.id, r.asked.map((a) => a.delivery), r.compile, r.replies.map((x) => x.at), r.report?.length])) + JSON.stringify(snap.messages.map((m) => [m.key, m.status, m.flags.length, !!m.ignored])) +
       JSON.stringify(snap.chains.map((c) => [c.from, c.verdict, c.steps.length])) + JSON.stringify(snap.resources.map((r) => [r.key, r.holderId, r.queue.length, r.stuck])) + JSON.stringify(snap.successors) + JSON.stringify(snap.builders);
     if (!force && key === this.lastSnapshotKey) return;
     const prev = this.lastSnapshotKey;

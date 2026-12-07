@@ -21,6 +21,11 @@ Two top-level tabs.
 **Queue:** who-waits-on-whom chains followed to the root (Blocked when the root waits on the user, has stalled, or
 the chain loops), and resource cards (holder, what it is doing, who is in line).
 
+**Sprint** (added 2026-12-07, his ask: "like queue but focused towards short term objectives. Maybe a weeks work"): the week's
+objectives across all projects, from `~/.claude/fleet/sprint.md` (docs/SPRINT-FORMAT.md). Goals fold, with done-of-total, a progress
+bar and cost left; items carry a state badge and a cost (rough % of a weekly limit), totalled against the week's limit left. Agents
+keep it by rule 11 of docs/agent-rules.md. Modelled on the Dauit page's To-do tab.
+
 **Reports** (added 2026-12-03, between Queue and Resources): ask every session in the app (or one tag) for a status update; each
 answers with the fleet `report` tool (Markdown + links to images, artifacts, files); one Haiku run compiles the replies into one page
 (Needs you / Stuck / Moving / Sessions). Details: docs/NOTES.md, "Reports tab".
