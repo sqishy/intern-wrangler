@@ -357,3 +357,6 @@ button, input { font-family: inherit; }
 .b-waits { background: none; color: #6aa8f0; border: 1px solid #6aa8f0; }
 .b-you { background: #4a3c10; color: #f0cf6a; }
 .b-skip { background: none; color: var(--muted); border: 1px dashed var(--line); }
+.sp-mirror { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
+.sp-mirror.bad { color: var(--amber); }
+.sprint .sp-mirror .link { font: inherit; color: var(--blue); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }

@@ -11,7 +11,7 @@ import { frequentFolders } from './frequentFolders';
 import { markStutter } from './stutterMark';
 import { autoNameFolder, firstPrompt, suggestName } from './autoName';
 import { FleetWatcher, defaultWatcherOptions, type Snapshot } from '../core/fleetWatcher';
-import { PtyHost, type HostedTab } from './ptyHost';
+import { PtyHost, findOnPath, type HostedTab } from './ptyHost';
 import { PidChecker } from './procs';
 import { isRunning } from '../core/transcript';
 import { currentSession } from '../core/clears';
@@ -19,6 +19,8 @@ import { bumpBuild, cancelBuild, releaseBuilds, setLimits, tickBuilders } from '
 import { closeDerived, closeTickets, fleetDir, markNameSynced, setIgnored, setName, setTags, writeOrder, pruneTickets, readLock, releaseSession, unlock, writeRoster, type RosterEntry } from '../fleet/store';
 import { CpuLog } from './cpuLog';
 import { startDevControl } from './devControl';
+import { SprintMirror } from './sprintMirror';
+import { postmanDir } from './postman';
 
 const ROOT = path.resolve(__dirname, '..'); // project folder (out/ is one level down)
 const SCRATCH = path.join(ROOT, 'scratch');
@@ -266,7 +268,14 @@ app.whenReady().then(async () => {
   const pids = new PidChecker(120_000, () => watcher.rescan());
   const watcher = new FleetWatcher({ ...defaultWatcherOptions(), orderFile: flag('dev-control') ? 'order-dev.json' : 'order.json',
     showTestSessions: !!flag('dev-control'), testFolders: [path.join(ROOT, 'scratch')], stalledAfterMs: Number(flagValue('stalled-min') ?? 10) * 60_000, pidAlive: pids.alive, claudeProcesses: pids.claudeProcesses });
+  // The optional sprint push to his phone page (src/main/sprintMirror.ts); never from a test run.
+  const mirror = new SprintMirror({ fleetDir: watcher.opts.fleetDir, sprintFile: path.join(watcher.opts.fleetDir, 'sprint.md'), userData: app.getPath('userData'),
+    workDir: postmanDir(app.getPath('userData')), node: findOnPath('node'), script: path.join(ROOT, 'out', 'tools', 'sprint-push.js'),
+    log: (l) => (l.includes('failed') ? logToUi(l) : console.log(l)), onChange: (v) => win?.webContents.send('sprint:mirror', v), disabled: !!flag('dev-control') });
+  ipcMain.handle('sprint:mirror', () => mirror.view());
   watcher.on('snapshot', (snap: Snapshot, initial: boolean) => {
+    const week = snap.limits.find((l) => l.key === 'seven_day');
+    mirror.update(snap.sprint.mtime, week ? Math.max(0, 100 - week.pct) : null);
     const cleared = JSON.stringify(lastSnapshot?.successors ?? {}) !== JSON.stringify(snap.successors);
     lastSnapshot = snap;
     if (cleared) rememberTabs(ptys.list().filter((t) => t.alive)); // after a /clear, a restart resumes the new session

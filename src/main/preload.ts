@@ -41,6 +41,8 @@ contextBridge.exposeInMainWorld('ide', {
   suggestName: (sessionId: string) => ipcRenderer.invoke('session:suggestName', sessionId),
   savePasted: (sessionId: string, images: { type: string; data: Uint8Array }[]) => ipcRenderer.invoke('pasted:save', sessionId, images),
   markStutter: () => ipcRenderer.invoke('stutter:mark'),
+  sprintMirror: () => ipcRenderer.invoke('sprint:mirror'),
+  onSprintMirror: on('sprint:mirror'),
   onStutterMarked: on('stutter:marked'),
   ignoreMessage: (key: string, on: boolean) => ipcRenderer.invoke('msg:ignore', key, on),
   frequentFolders: () => ipcRenderer.invoke('folders:frequent'),

@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sprint</title>
+<meta name="claude:search" content="A weekly sprint tracker read on the phone: goals as foldable sections with a progress bar, each item marked done, doing, needs you, waits or to do, with a rough cost as a share of a weekly usage limit. Dark charcoal by night, paper white by day, green progress bars. Like a kanban or sprint board as one list.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a terse status board, checked on the phone in a spare minute.
+   IDEA: a printed sprint sheet from the Intern Wrangler app, the week's goals in rows, ticked off.
+   PICTURE: the list itself: goal headings with progress bars, item rows with state badges.
+   COLOUR and TYPE: charcoal and green (the app's own) at night, white and ink by day; Inter, JetBrains Mono for figures.
+   LAYOUT: one column up to 760px; summary line, filters, then goals in file order. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#141517);--card:light-dark(#f4f5f7,#1b1d21);--ink:light-dark(#16181c,#e6e8eb);
+ --mute:light-dark(#5d636c,#9ba1aa);--line:light-dark(#e1e4e8,#2a2d33);--ok:light-dark(#1d8a52,#4ec98a);--okbg:light-dark(#dff3e8,#1f3326);
+ --doing:light-dark(#b45f12,#f5a04a);--doingbg:light-dark(#fbe9d6,#3a2516);--you:light-dark(#7a5a00,#f0cf6a);--youbg:light-dark(#f8e7a8,#4a3c10);--wait:light-dark(#2a6fc4,#6aa8f0)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+main{max-width:760px;margin:0 auto;padding:20px 16px 60px}
+h1{font:700 34px/1.05 Inter,system-ui,sans-serif;margin:6px 0 6px;text-wrap:balance}
+.sub{color:var(--mute);margin:0 0 4px;font-size:15px}
+.sum{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:baseline;margin:14px 0 4px}
+.big{font:500 26px/1 "JetBrains Mono",monospace}
+.bar{display:flex;flex-wrap:wrap;gap:4px 18px;margin:8px 0 6px}
+.bar label{display:flex;gap:8px;align-items:center;min-height:44px;cursor:pointer}.bar input{width:20px;height:20px;accent-color:var(--ok)}
+.goal{display:flex;gap:10px;align-items:baseline;width:100%;margin:18px 0 6px;padding:8px 0;border:0;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer;min-height:44px}
+.goal:focus-visible,.it:focus-visible{outline:3px solid var(--ok);outline-offset:2px}
+.goal h2{font:700 19px/1.2 Inter,sans-serif;margin:0}.goal .mk{color:var(--mute);width:1em;flex:none}
+.goal span{margin-left:auto;font:500 13px "JetBrains Mono",monospace;color:var(--mute);white-space:nowrap}
+.prog{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-bottom:4px}.prog i{display:block;height:100%;background:var(--ok)}
+.it{display:flex;gap:10px;align-items:center;padding:9px 2px;border-bottom:1px solid var(--line);cursor:default}
+.it.has{cursor:pointer}
+.it .t{flex:1}.it.done .t,.it.skip .t{color:var(--mute);text-decoration:line-through}
+.it .who{display:block;font-size:13px;color:var(--mute)}
+.c{flex:none;font:500 12px "JetBrains Mono",monospace;color:var(--mute);white-space:nowrap}
+b.s{flex:none;width:78px;text-align:center;font-size:12px;font-weight:700;padding:3px 0;border-radius:99px}
+.s-done{background:var(--okbg);color:var(--ok)}.s-doing{background:var(--doingbg);color:var(--doing)}
+.s-todo{background:var(--line);color:var(--mute)}.s-you{background:var(--youbg);color:var(--you)}
+.s-waits{border:1px solid var(--wait);color:var(--wait)}.s-skip{border:1px dashed var(--line);color:var(--mute)}
+.det{white-space:pre-wrap;font-size:14px;color:var(--mute);padding:4px 0 10px 88px;border-bottom:1px solid var(--line)}
+.over{color:var(--doing);font-weight:600}
+.empty{color:var(--mute);font-style:italic}
+@media(max-width:600px){h1{font-size:28px}.det{padding-left:0}b.s{width:70px}}
+</style>
+</head>
+<body>
+<main>
+<h1 id="title">Sprint</h1>
+<p class="sub" id="when">Loading the sprint…</p>
+<div class="sum"><span class="big" id="done"></span><span class="sub" id="left"></span></div>
+<div class="bar"><label><input type="checkbox" id="hd"> Hide done</label><label><input type="checkbox" id="ht"> Hide to do</label></div>
+<div id="list"></div>
+</main>
+<script>
+{
+// Reads sprint.md (published beside this page by Intern Wrangler's sprint push) in the format of its docs/SPRINT-FORMAT.md.
+const $=s=>document.querySelector(s);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const LBL={done:'done',doing:'doing',waits:'waits',todo:'to do',skip:'skipped'},RANK={done:0,skip:0,doing:1,waits:2,todo:3};
+const pct=x=>'~'+(Math.round(x*10)/10)+'%';
+let S=null,open=new Set();
+const store={get:(k,d)=>{try{const v=localStorage.getItem(k);return v===null?d:JSON.parse(v);}catch(e){return d;}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}};
+let fold=new Set(store.get('sp-fold',[]));
+function parse(text){
+  const out={title:null,pushed:null,week:null,goals:[]};let g=null,it=null;
+  const lines=text.replace(/\r\n?/g,'\n').split('\n');
+  for(let i=0;i<lines.length;i++){const l=lines[i];
+    const meta=/^<!--\s*pushed:\s*([^;]*?)\s*(?:;\s*week left:\s*(\d+))?\s*-->$/.exec(l);if(meta){out.pushed=meta[1];out.week=meta[2]!=null?+meta[2]:null;continue;}
+    if(!l.trim()){if(it){let j=i+1;while(j<lines.length&&!lines[j].trim())j++;if(j>=lines.length||!/^ {2}/.test(lines[j]))it=null;else it.d+='\n\n';}continue;}
+    if(it&&/^ {2}/.test(l)){it.d+=(it.d&&!it.d.endsWith('\n\n')?'\n':'')+l.slice(2);continue;}
+    it=null;
+    if(/^# /.test(l)&&!g&&out.title===null){out.title=l.slice(2).trim();continue;}
+    if(/^## /.test(l)){g={name:l.slice(3).trim(),items:[]};out.goals.push(g);continue;}
+    const m=/^- \[([ xX-])\] (.*)$/.exec(l);if(!m||!g)continue;
+    let rest=m[2].trimEnd();const tags={};let t;
+    while((t=/\s*\[([a-z]+)(?::\s*([^\]]*))?\]\s*$/i.exec(rest))){tags[t[1].toLowerCase()]=(t[2]??'').trim();rest=rest.slice(0,t.index).trimEnd();}
+    const box=m[1].toLowerCase(),cost=parseFloat(tags.cost);
+    const st=box==='x'?'done':box==='-'?'skip':tags.doing?'doing':tags.waits?'waits':'todo';
+    it={t:rest,st,doing:tags.doing||'',waits:tags.waits||'',c:Number.isFinite(cost)?cost:0,d:'',k:g.name+'|'+i};g.items.push(it);}
+  return out;
+}
+function render(){
+  if(!S)return;
+  const hd=$('#hd').checked,ht=$('#ht').checked;let all=0,dn=0,left=0,html='';
+  $('#title').textContent=S.title||'Sprint';document.title=S.title||'Sprint';
+  for(const g of S.goals){
+    const n=g.items.length,d=g.items.filter(i=>i.st==='done'||i.st==='skip').length,gl=g.items.reduce((a,i)=>a+(i.st==='done'||i.st==='skip'?0:i.c),0);
+    all+=n;dn+=d;left+=gl;const f=fold.has(g.name);
+    const rows=g.items.map((x,p)=>({x,p})).sort((a,b)=>RANK[a.x.st]-RANK[b.x.st]||a.p-b.p).map(o=>o.x)
+      .filter(i=>!(hd&&(i.st==='done'||i.st==='skip'))&&!(ht&&i.st==='todo')).map(i=>{
+        const you=i.st==='waits'&&i.waits.toLowerCase()==='user',cls=you?'you':i.st,sh=open.has(i.k);
+        const who=i.st==='doing'&&i.doing?`<span class="who">▶ ${esc(i.doing)}</span>`:i.st==='waits'&&!you?`<span class="who">waits on ${esc(i.waits)}</span>`:'';
+        return `<div class="it ${i.st}${i.d?' has':''}"${i.d?` role="button" tabindex="0" aria-expanded="${sh}" data-k="${esc(i.k)}"`:''}><b class="s s-${cls}">${you?'needs you':LBL[i.st]}</b><span class="t">${esc(i.t)}${i.d?' …':''}${who}</span><span class="c">${i.c?pct(i.c):''}</span></div>${sh&&i.d?`<div class="det">${esc(i.d)}</div>`:''}`;}).join('');
+    html+=`<button type="button" class="goal" aria-expanded="${!f}" data-g="${esc(g.name)}"><i class="mk">${f?'▸':'▾'}</i><h2>${esc(g.name)}</h2><span>${d} of ${n}${gl?' · '+pct(gl):''}</span></button><div class="prog"><i style="width:${n?Math.round(100*d/n):0}%"></i></div>${f?'':(rows||`<p class="empty">${n?'All hidden.':'No items.'}</p>`)}`;
+  }
+  $('#list').innerHTML=html||'<p class="empty">No goals in the sprint yet.</p>';
+  $('#done').textContent=`${dn} of ${all} done`;
+  const wk=S.week;
+  $('#left').innerHTML=`${esc(pct(left))} of a week's limit still planned`+(wk!=null?` · <span class="${left>wk?'over':''}">${wk}% of this week's limit left</span>`:'');
+  $('#when').textContent=S.pushed?'Pushed '+S.pushed:'';
+}
+$('#hd').checked=store.get('sp-hd',false);$('#ht').checked=store.get('sp-ht',false);
+$('#hd').addEventListener('change',()=>{store.set('sp-hd',$('#hd').checked);render();});
+$('#ht').addEventListener('change',()=>{store.set('sp-ht',$('#ht').checked);render();});
+function act(e){const g=e.target.closest('[data-g]');if(g){const k=g.dataset.g;fold.has(k)?fold.delete(k):fold.add(k);store.set('sp-fold',[...fold]);render();return true;}
+  const r=e.target.closest('[data-k]');if(r){const k=r.dataset.k;open.has(k)?open.delete(k):open.add(k);render();return true;}return false;}
+$('#list').addEventListener('click',act);
+$('#list').addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.closest('[data-k]')){e.preventDefault();act(e);}});
+fetch('sprint.md',{cache:'no-store'}).then(r=>{if(!r.ok)throw new Error(r.status);return r.text();})
+  .then(t=>{S=parse(t);render();})
+  .catch(()=>{$('#when').textContent='No sprint pushed yet. Intern Wrangler publishes sprint.md here when the sprint changes.';});
+}
+</script>
+</body>
+</html>

@@ -14,6 +14,8 @@ const builds = [
   // The session host: plain Node, run from its own installed copy (see src/main/hostClient.ts installHost).
   { ...common, entryPoints: ['src/host/host.ts'], outfile: 'out/host/host.js', platform: 'node', format: 'cjs', external: ['node-pty'], sourcemap: false },
   { ...common, entryPoints: ['tools/fleet-probe.ts'], outfile: 'out/tools/fleet-probe.js', platform: 'node', format: 'cjs' },
+  // One sprint push (src/main/sprintMirror.ts): system Node, node-pty from the repo's node_modules.
+  { ...common, entryPoints: ['tools/sprint-push.ts'], outfile: 'out/tools/sprint-push.js', platform: 'node', format: 'cjs', external: ['node-pty'] },
 ];
 mkdirSync('out/renderer', { recursive: true });
 cpSync('src/renderer/index.html', 'out/renderer/index.html');

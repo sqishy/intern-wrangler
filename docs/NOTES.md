@@ -663,3 +663,8 @@ time, with a fair line and priority; to keep reviews from flooding him and token
   `store.fleetDir()`) does not move it. To look at a sample in the dev app, copy one to `~/.claude/fleet/sprint.md` briefly and remove it.
 - Polled with `fs.watchFile` (1.5 s) like TODO.md, so the file may be created after the app starts.
 - Item order inside a goal copies the Dauit page: done and skipped first, then doing, waits, to do; file order within each.
+- The phone-page push (docs/SPRINT-FORMAT.md, "Phone page"): `claude -p` lists the claude.ai connectors but not the
+  mcp__claude-artifacts__ tools (checked 2026-12-07), so tools/sprint-push.ts drives an interactive Haiku in a pty. A new folder shows
+  the trust question with the cursor on "No, exit": the script presses Down, then Enter. publish_files only attaches files inside the
+  session's working folder, so the snapshot is written into that folder (the postman's). A publish of identical content returns
+  `unchanged: true` and the old version. One push took 15-17 s.

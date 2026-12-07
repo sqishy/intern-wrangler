@@ -9,6 +9,7 @@ import type { Snapshot, SessionView } from '../core/fleetWatcher';
 import type { FeedItem } from '../core/messages';
 import type { RepoTodo } from '../core/repoTodos';
 import type { SprintItem, SprintState } from '../core/sprint';
+import type { MirrorView } from '../main/sprintMirror';
 import type { RoundFile } from '../fleet/store';
 import type { Ticket } from '../core/transcript';
 import { formatContext, formatReset, type ContextUse, type Level } from '../core/usage';
@@ -56,6 +57,8 @@ interface IdeApi extends LinkApi, ViewerApi {
   frequentFolders(): Promise<{ cwd: string; days: number; last: number }[]>;
   ignoreMessage(key: string, on: boolean): Promise<boolean>;
   markStutter(): Promise<{ ok: boolean; at: number; file: string; error: string }>;
+  sprintMirror(): Promise<MirrorView>;
+  onSprintMirror(cb: (v: MirrorView) => void): () => void;
   onStutterMarked(cb: (r: { ok: boolean; at: number; file: string; error: string }) => void): () => void;
   suggestName(sessionId: string): Promise<{ ok: boolean; name: string; detail: string }>;
   savePasted(sessionId: string, images: { type: string; data: Uint8Array }[]): Promise<{ paths: string[]; error: string }>;
@@ -1330,6 +1333,7 @@ const sprintOpen = new Set<number>(); // lines of items whose details are shown
 const sprintFolded = new Set<string>(JSON.parse(localStorage.getItem('sprintFolded') ?? '[]') as string[]);
 let sprintHide = JSON.parse(localStorage.getItem('sprintHide') ?? '{"done":false,"todo":false}') as { done: boolean; todo: boolean };
 let sprintSig = '';
+let mirror: MirrorView | null = null;
 const pctText = (x: number) => `~${Math.round(x * 10) / 10}%`;
 function renderSprint(): void {
   const box = $('sprint-view');
@@ -1337,14 +1341,14 @@ function renderSprint(): void {
   if (view !== 'sprint') return;
   const running = applyOrder(rows()).filter((r) => r.running && r.view);
   const week = snap.limits.find((l) => l.key === 'seven_day');
-  const sig = JSON.stringify([snap.sprint.mtime, running.map((r) => [r.key, r.name]), week?.pct, [...sprintOpen], [...sprintFolded], sprintHide]);
+  const sig = JSON.stringify([mirror, snap.sprint.mtime, running.map((r) => [r.key, r.name]), week?.pct, [...sprintOpen], [...sprintFolded], sprintHide]);
   if (sig === sprintSig) return;
   sprintSig = sig;
   const sp = snap.sprint.sprint;
   const open = h('button', { type: 'button', class: 'link', title: snap.sprint.file }, 'sprint.md');
   open.onclick = () => openMarkdown(snap.sprint.file);
   const head = h('div', {}, h('h2', {}, sp?.title || 'Sprint'),
-    h('p', { class: 'lead' }, "This week's objectives, kept by the sessions in ", open, '. Cost: rough share of a weekly usage limit.'));
+    h('p', { class: 'lead' }, "This week's objectives, kept by the sessions in ", open, '. Cost: rough share of a weekly usage limit.'), mirrorLine());
   if (!sp) {
     box.replaceChildren(head, h('p', { class: 'empty' }, 'No sprint yet. Ask a session to plan this week\'s sprint: it writes sprint.md in the format of docs/SPRINT-FORMAT.md.'));
     return;
@@ -1387,6 +1391,17 @@ function renderSprint(): void {
   }
   const mis = sp.misfits.length ? h('span', { class: 'td-misfits', title: sp.misfits.slice(0, 12).map((m) => `line ${m.line}: ${m.why}`).join('\n') }, `${sp.misfits.length} line${sp.misfits.length === 1 ? '' : 's'} don't fit the format`) : null;
   box.replaceChildren(head, h('div', { class: 'sp-bar' }, check('done', 'Hide done'), check('todo', 'Hide to do'), total, mis), ...goals);
+}
+// The optional push to his phone page (src/main/sprintMirror.ts): nothing when it is off.
+function mirrorLine(): HTMLElement | null {
+  const m = mirror;
+  if (!m?.enabled) return null;
+  const t = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const text = m.running ? 'Phone page: pushing now…' : m.next ? `Phone page: changed, next push at ${t(m.next)}`
+    : m.ok === false ? `Phone page: last push failed at ${t(m.at)} (${m.detail})` : m.at ? `Phone page: up to date, last pushed ${t(m.at)}` : 'Phone page: not pushed yet';
+  const line = h('p', { class: 'sp-mirror' + (m.ok === false && !m.running ? ' bad' : '') }, text);
+  if (m.url) { const a = h('button', { type: 'button', class: 'link' }, 'open'); a.onclick = () => void ide.openUrl(m.url!); line.append(' · ', a); }
+  return line;
 }
 function sprintRow(it: SprintItem, sessionByName: (n: string) => Row | undefined): HTMLElement {
   const shown = sprintOpen.has(it.line);
@@ -1854,6 +1869,8 @@ async function main(): Promise<void> {
   $('view-msgs').onclick = () => { view = 'msgs'; render(); };
   $('view-work-q').onclick = () => { view = 'work-q'; render(); };
   $('view-sprint').onclick = () => { view = 'sprint'; render(); };
+  void ide.sprintMirror().then((v) => { mirror = v; render(); });
+  ide.onSprintMirror((v) => { mirror = v; render(); });
   $('view-reports').onclick = () => { view = 'reports'; render(); };
 
   /** After /clear a tab runs a new session: follow it, so the old id is no longer shown as the tab's. */
