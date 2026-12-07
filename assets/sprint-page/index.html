@@ -6,41 +6,41 @@
 <title>Sprint</title>
 <meta name="claude:search" content="A weekly sprint tracker read on the phone: goals as foldable sections with a progress bar, each item marked done, doing, needs you, waits or to do, with a rough cost as a share of a weekly usage limit. Dark charcoal by night, paper white by day, green progress bars. Like a kanban or sprint board as one list.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@400;500;700&family=Alegreya:wght@600&display=swap" rel="stylesheet">
 <style>
 /* VOICE: a terse status board, checked on the phone in a spare minute.
    IDEA: a printed sprint sheet from the Intern Wrangler app, the week's goals in rows, ticked off.
    PICTURE: the list itself: goal headings with progress bars, item rows with state badges.
-   COLOUR and TYPE: charcoal and green (the app's own) at night, white and ink by day; Inter, JetBrains Mono for figures.
+   COLOUR and TYPE: charcoal and green (the app's own) at night, white and ink by day; Alegreya for titles, Alegreya Sans for text (compact, his pick).
    LAYOUT: one column up to 760px; summary line, filters, then goals in file order. */
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#141517);--card:light-dark(#f4f5f7,#1b1d21);--ink:light-dark(#16181c,#e6e8eb);
  --mute:light-dark(#5d636c,#9ba1aa);--line:light-dark(#e1e4e8,#2a2d33);--ok:light-dark(#1d8a52,#4ec98a);--okbg:light-dark(#dff3e8,#1f3326);
  --doing:light-dark(#b45f12,#f5a04a);--doingbg:light-dark(#fbe9d6,#3a2516);--you:light-dark(#7a5a00,#f0cf6a);--youbg:light-dark(#f8e7a8,#4a3c10);--wait:light-dark(#2a6fc4,#6aa8f0)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 "Alegreya Sans",system-ui,sans-serif;overflow-x:clip}
 main{max-width:760px;margin:0 auto;padding:20px 16px 60px}
-h1{font:700 34px/1.05 Inter,system-ui,sans-serif;margin:6px 0 6px;text-wrap:balance}
+h1{font:600 32px/1.05 Alegreya,Georgia,serif;margin:6px 0 6px;text-wrap:balance}
 .sub{color:var(--mute);margin:0 0 4px;font-size:15px}
 .sum{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:baseline;margin:14px 0 4px}
-.big{font:500 26px/1 "JetBrains Mono",monospace}
+.big{font:700 24px/1 "Alegreya Sans",sans-serif}
 .bar{display:flex;flex-wrap:wrap;gap:4px 18px;margin:8px 0 6px}
 .bar label{display:flex;gap:8px;align-items:center;min-height:44px;cursor:pointer}.bar input{width:20px;height:20px;accent-color:var(--ok)}
-.goal{display:flex;gap:10px;align-items:baseline;width:100%;margin:18px 0 6px;padding:8px 0;border:0;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer;min-height:44px}
+.goal{display:flex;gap:10px;align-items:baseline;width:100%;margin:14px 0 4px;padding:4px 0;border:0;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer;min-height:36px}
 .goal:focus-visible,.it:focus-visible{outline:3px solid var(--ok);outline-offset:2px}
-.goal h2{font:700 19px/1.2 Inter,sans-serif;margin:0}.goal .mk{color:var(--mute);width:1em;flex:none}
-.goal span{margin-left:auto;font:500 13px "JetBrains Mono",monospace;color:var(--mute);white-space:nowrap}
+.goal h2{font:600 19px/1.2 Alegreya,Georgia,serif;margin:0}.goal .mk{color:var(--mute);width:1em;flex:none}
+.goal span{margin-left:auto;font-size:13px;color:var(--mute);white-space:nowrap}
 .prog{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-bottom:4px}.prog i{display:block;height:100%;background:var(--ok)}
-.it{display:flex;gap:10px;align-items:center;padding:9px 2px;border-bottom:1px solid var(--line);cursor:default}
+.it{display:flex;gap:10px;align-items:center;padding:6px 2px;border-bottom:1px solid var(--line);cursor:default}
 .it.has{cursor:pointer}
 .it .t{flex:1}.it.done .t,.it.skip .t{color:var(--mute);text-decoration:line-through}
 .it .who{display:block;font-size:13px;color:var(--mute)}
-.c{flex:none;font:500 12px "JetBrains Mono",monospace;color:var(--mute);white-space:nowrap}
-b.s{flex:none;width:78px;text-align:center;font-size:12px;font-weight:700;padding:3px 0;border-radius:99px}
+.c{flex:none;font-size:11px;color:var(--mute);white-space:nowrap}
+b.s{flex:none;width:66px;text-align:center;font-size:12px;font-weight:700;padding:2px 0;border-radius:99px}
 .s-done{background:var(--okbg);color:var(--ok)}.s-doing{background:var(--doingbg);color:var(--doing)}
 .s-todo{background:var(--line);color:var(--mute)}.s-you{background:var(--youbg);color:var(--you)}
 .s-waits{border:1px solid var(--wait);color:var(--wait)}.s-skip{border:1px dashed var(--line);color:var(--mute)}
-.det{white-space:pre-wrap;font-size:14px;color:var(--mute);padding:4px 0 10px 88px;border-bottom:1px solid var(--line)}
+.det{white-space:pre-wrap;font-size:14px;color:var(--mute);padding:2px 0 8px 76px;border-bottom:1px solid var(--line)}
 .over{color:var(--doing);font-weight:600}
 .empty{color:var(--mute);font-style:italic}
 @media(max-width:600px){h1{font-size:28px}.det{padding-left:0}b.s{width:70px}}
