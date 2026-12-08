@@ -200,7 +200,7 @@ function createWindow(): void {
     if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
   });
   win.on('closed', () => { win = null; });
-  win.on('focus', () => win?.flashFrame(false));
+  win.on('focus', () => setAttention(false));
   // Reload the window (renderer-only changes) without touching any session: F5 or Ctrl+Shift+R. Not Ctrl+R: in a terminal
   // that is Claude Code's history search.
   win.webContents.on('before-input-event', (e, input) => {
@@ -210,7 +210,7 @@ function createWindow(): void {
 }
 
 /**
- * Something new waits on him: flash the taskbar button until he looks at the window. No Windows toasts: his rule
+ * Something new waits on him: flash the taskbar button (dock badge on macOS) until he looks at the window. No Windows toasts: his rule
  * (2026-12-02, "I don't care about windows notifications. I hate them"); the app signals with the flash and its own UI only.
  */
 function signalNewTickets(snap: Snapshot, initial: boolean): void {
@@ -222,7 +222,13 @@ function signalNewTickets(snap: Snapshot, initial: boolean): void {
     fresh = true;
     console.log(`[signal] ${t.sessionId.slice(0, 8)}: ${t.title.slice(0, 80)}`);
   }
-  if (fresh && win && !win.isFocused()) win.flashFrame(true);
+  if (fresh && win && !win.isFocused()) setAttention(true);
+}
+
+/** macOS: a Slack-style dock badge, since flashFrame bounces the dock icon there. Elsewhere: the taskbar flash. */
+function setAttention(on: boolean): void {
+  if (process.platform === 'darwin') app.dock?.setBadge(on ? '•' : '');
+  else win?.flashFrame(on);
 }
 
 // Test runs (--dev-control) keep their own profile, so they never share a cache or settings file with his running copy.

@@ -673,3 +673,6 @@ time, with a fair line and priority; to keep reviews from flooding him and token
   the trust question with the cursor on "No, exit": the script presses Down, then Enter. publish_files only attaches files inside the
   session's working folder, so the snapshot is written into that folder (the postman's). A publish of identical content returns
   `unchanged: true` and the old version. One push took 15-17 s.
+
+- **macOS: `flashFrame(true)` bounces the dock icon.** Electron maps it to `requestUserAttention`. He wanted Slack's
+  behaviour instead (2026-12-08), so on darwin `setAttention` in `src/main/main.ts` sets a `•` dock badge and clears it on focus.
