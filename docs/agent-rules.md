@@ -40,7 +40,7 @@ what you need. Keep to these rules.
    and close-ups, each picture opening larger when clicked, your questions beside them): that frees the slot and puts the review in
    their list, so do not also `ask` for it; `close` that ticket when they have reviewed. A build that is abandoned or fails gives
    its slot back with `build_cancel`. Ask for `priority` only when a build truly cannot wait its turn, with the reason. Change the
-   limit or the review backlog (`builders`) only when the user says so. Never start a build without a granted slot.
+   limit, the review backlog or the per-session cap (`builders`) only when the user says so. Never start a build without a granted slot.
 11. **The week's sprint.** `~/.claude/fleet/sprint.md` lists this week's objectives across all projects (format: docs/SPRINT-FORMAT.md
    in agent-ide's repo; their Sprint tab shows it). When you start an item in it, add `[doing: <your name>]`; when you finish it,
    tick it (`- [x]`) and remove the tag; never delete items mid-week. Edit only your own items' lines, and re-read the file right

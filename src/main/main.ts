@@ -417,7 +417,7 @@ app.whenReady().then(async () => {
     return unlock(fleetDir(), resource, l?.holder ?? '', true);
   });
   // The builder limit (src/fleet/builders.ts): his changes from the Resources tab.
-  ipcMain.handle('builders:set', (_e, o: { limit?: number; review_limit?: number | null }) => { setLimits(fleetDir(), o); return true; });
+  ipcMain.handle('builders:set', (_e, o: { limit?: number; review_limit?: number | null; session_limit?: number | null }) => { setLimits(fleetDir(), o); return true; });
   ipcMain.handle('builders:cancel', (_e, job: string) => !!cancelBuild(fleetDir(), job));
   ipcMain.handle('builders:bump', (_e, job: string) => bumpBuild(fleetDir(), job, 'bumped by the user'));
   // Reviewed builds leave the backlog and waiting jobs start even when no session is polling.

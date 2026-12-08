@@ -639,7 +639,7 @@ His ask: a limit on how many agents build at once (Minecraft builds in Blender, 
 time, with a fair line and priority; to keep reviews from flooding him and token use down. `src/fleet/builders.ts`, tools
 `build_request`, `build_done`, `build_cancel`, `builders`; agent rule 10; the Builders card on the Resources tab.
 
-- `builders/state.json`: `{limit, review_limit: n|null, seq, pri_seq, last_grant: {session: seq}, jobs: [{id: b-..., session_id, what,
+- `builders/state.json`: `{limit, review_limit: n|null, session_limit: n|null, seq, pri_seq, last_grant: {session: seq}, jobs: [{id: b-..., session_id, what,
   state: queued|running|review, priority, reason?, pri_order?, queued, started?, finished?, page?, ticket_id?}]}`. Changed only under the
   `builders` mutex (`locks/.builders.mutex`). Starts at limit 4, review backlog 8 (his numbers).
 - Lowering the limit stops nothing: no job starts while `running >= limit`.
@@ -655,6 +655,11 @@ time, with a fair line and priority; to keep reviews from flooding him and token
   turn in the line; `build_done` / `build_cancel` go by job id alone, so they still work.
 - Enforcement is by rule 10 only (a hook cannot tell a builder from another worker). The card shows running jobs with "Free".
 - Not checked: the Builders card has not been looked at in the running app (typecheck and tests only).
+- Per-session cap (his ask, 2026-12-08: "6 builders but limit each session to a max of 4"): `session_limit: n|null` (null = off, the
+  default). A queued job whose session already runs `session_limit` builds is skipped by `pickNext` (priority ones too) and the slot goes
+  to the next job that may start. `lineOrder` shows such jobs last (its simulation never frees a slot, so it lets them through only
+  when nobody else can go); the card marks them "session at its cap". Set by the card's "Per session" stepper, the `builders` tool's
+  `per_session`, or `fleet builders --per-session n|off`.
 
 
 ## Sprint tab (2026-12-07)

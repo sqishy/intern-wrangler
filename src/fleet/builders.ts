@@ -7,6 +7,8 @@
 //  - the line: priority jobs first (in the order they were given priority); then a session with no build running goes ahead of
 //    sessions that have one; among equals the session whose latest start is the oldest goes (so they take turns: A queues four,
 //    B one: A B A A A), each session's jobs in the order it queued them.
+// His rule (2026-12-08): an optional per-session cap (session_limit, null = off) on how many of the slots one session may hold at
+// once; a job whose session is at its cap waits (priority too) and the slot goes to the next job that may start.
 // Node fs only, no Electron. Formats: docs/NOTES.md ("Builder limit").
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -35,6 +37,8 @@ export interface BuildersFile {
   limit: number;
   /** Finished builds waiting on his review that pause new starts; null = off. */
   review_limit: number | null;
+  /** The most builds one session may run at once; null = off (only the fleet limit counts). */
+  session_limit: number | null;
   /** Counts grants; last_grant[session] is the count at that session's latest grant (turn order). */
   seq: number;
   pri_seq?: number;
@@ -43,7 +47,7 @@ export interface BuildersFile {
 }
 
 const file = (dir: string) => path.join(dir, 'builders', 'state.json');
-const fresh = (): BuildersFile => ({ limit: DEFAULT_LIMIT, review_limit: DEFAULT_REVIEW_LIMIT, seq: 0, last_grant: {}, jobs: [] });
+const fresh = (): BuildersFile => ({ limit: DEFAULT_LIMIT, review_limit: DEFAULT_REVIEW_LIMIT, session_limit: null, seq: 0, last_grant: {}, jobs: [] });
 
 export function readBuilders(dir: string): BuildersFile {
   const f = readJson<Partial<BuildersFile>>(file(dir));
@@ -53,8 +57,9 @@ export function readBuilders(dir: string): BuildersFile {
 // ---------- the line (pure) ----------
 
 /** The queued job that gets the next free slot, by the rules above. Null when the line is empty. */
-export function pickNext(s: BuildersFile): BuildJob | null {
-  const queued = s.jobs.filter((j) => j.state === 'queued').sort((a, b) => a.queued - b.queued);
+export function pickNext(s: BuildersFile, ignoreSessionCap = false): BuildJob | null {
+  const capped = ignoreSessionCap ? new Set<string>() : atSessionCap(s);
+  const queued = s.jobs.filter((j) => j.state === 'queued' && !capped.has(j.session_id)).sort((a, b) => a.queued - b.queued);
   if (!queued.length) return null;
   const pri = queued.filter((j) => j.priority).sort((a, b) => (a.pri_order ?? 0) - (b.pri_order ?? 0))[0];
   if (pri) return pri;
@@ -73,11 +78,22 @@ function grant(s: BuildersFile, j: BuildJob, now: number): void {
   s.last_grant[j.session_id] = ++s.seq;
 }
 
-/** The queued jobs in the order they will start, if nothing else changes. */
+/** Sessions that already run as many builds as the per-session cap allows. */
+export function atSessionCap(s: BuildersFile): Set<string> {
+  const out = new Set<string>();
+  if (s.session_limit === null || s.session_limit === undefined) return out;
+  const n = new Map<string, number>();
+  for (const j of s.jobs) if (j.state === 'running') n.set(j.session_id, (n.get(j.session_id) ?? 0) + 1);
+  for (const [k, v] of n) if (v >= s.session_limit) out.add(k);
+  return out;
+}
+
+/** The queued jobs in the order they will start, if nothing else changes. Jobs held back only by their session's cap come
+ *  last (the simulation never frees a slot, so it lets them through once nobody else can go). */
 export function lineOrder(state: BuildersFile): BuildJob[] {
   const s: BuildersFile = JSON.parse(JSON.stringify(state));
   const out: BuildJob[] = [];
-  for (let j = pickNext(s); j; j = pickNext(s)) { grant(s, j, 0); out.push(state.jobs.find((x) => x.id === j!.id)!); }
+  for (let j = pickNext(s) ?? pickNext(s, true); j; j = pickNext(s) ?? pickNext(s, true)) { grant(s, j, 0); out.push(state.jobs.find((x) => x.id === j!.id)!); }
   return out;
 }
 
@@ -122,7 +138,9 @@ function change<T>(dir: string, fn: (s: BuildersFile) => T): T {
 
 // ---------- changes ----------
 
-export interface RequestResult { job: BuildJob; granted: boolean; position: number; running: number; limit: number; paused: 'limit' | 'reviews' | null; reviews: number; review_limit: number | null }
+export interface RequestResult { job: BuildJob; granted: boolean; position: number; running: number; limit: number; paused: 'limit' | 'reviews' | null; reviews: number; review_limit: number | null;
+  /** This session's running builds, and the per-session cap (null = off). */
+  session_running: number; session_limit: number | null }
 
 /** Ask for a builder slot: started at once when there is room and nobody is ahead, else put in line. */
 export function requestBuild(dir: string, sessionId: string, what: string, priority = false, reason = ''): RequestResult {
@@ -136,6 +154,7 @@ export function requestBuild(dir: string, sessionId: string, what: string, prior
   return {
     job, granted: job.state === 'running', position: lineOrder(s).findIndex((j) => j.id === id) + 1,
     running: runningCount(s), limit: s.limit, paused: pausedBy(s), reviews: reviewCount(s), review_limit: s.review_limit,
+    session_running: s.jobs.filter((j) => j.state === 'running' && j.session_id === sessionId).length, session_limit: s.session_limit,
   };
 }
 
@@ -201,12 +220,13 @@ export function bumpBuild(dir: string, jobId: string, reason = ''): boolean {
   });
 }
 
-/** Change the limit and / or the review backlog (null = off). Running builds are never stopped. */
-export function setLimits(dir: string, o: { limit?: number; review_limit?: number | null }): BuildersFile {
+/** Change the limit, the review backlog and / or the per-session cap (null = off). Running builds are never stopped. */
+export function setLimits(dir: string, o: { limit?: number; review_limit?: number | null; session_limit?: number | null }): BuildersFile {
   let out!: BuildersFile;
   change(dir, (s) => {
     if (o.limit !== undefined) s.limit = Math.max(0, Math.min(64, Math.floor(o.limit)));
     if (o.review_limit !== undefined) s.review_limit = o.review_limit === null ? null : Math.max(1, Math.min(999, Math.floor(o.review_limit)));
+    if (o.session_limit !== undefined) s.session_limit = o.session_limit === null ? null : Math.max(1, Math.min(64, Math.floor(o.session_limit)));
     out = s;
   });
   return out;

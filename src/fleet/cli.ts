@@ -7,7 +7,7 @@
 //   node out/fleet/cli.js await-build <job id> [--timeout-min 600]
 //       Exits 0 as soon as the build job has a builder slot (src/fleet/builders.ts); 2 if the job is gone, 3 on timeout. Each poll
 //       also brings the builder list up to date, so waiting jobs start without the app.
-//   node out/fleet/cli.js builders [--limit n] [--review-backlog n|off]    show or change the builder limit
+//   node out/fleet/cli.js builders [--limit n] [--review-backlog n|off] [--per-session n|off]    show or change the builder limit
 //   node out/fleet/cli.js status                    locks, lines and waits, as JSON
 //   node out/fleet/cli.js unlock <resource> --force  free a resource whose holder is stuck (gives it to the next in line)
 import { readBuilders, setLimits, tickBuilders } from './builders';
@@ -57,10 +57,12 @@ function main(): void {
     return;
   }
   if (cmd === 'builders') {
-    const o: { limit?: number; review_limit?: number | null } = {};
+    const o: { limit?: number; review_limit?: number | null; session_limit?: number | null } = {};
     if (opt('limit') !== undefined) o.limit = Number(opt('limit'));
     const rb = opt('review-backlog');
     if (rb !== undefined) o.review_limit = /^\d+$/.test(rb) && Number(rb) > 0 ? Number(rb) : null;
+    const ps = opt('per-session');
+    if (ps !== undefined) o.session_limit = /^\d+$/.test(ps) && Number(ps) > 0 ? Number(ps) : null;
     console.log(JSON.stringify(Object.keys(o).length ? setLimits(dir, o) : tickBuilders(dir), null, 1));
     return;
   }

@@ -154,7 +154,7 @@ export class FleetWatcher extends EventEmitter {
   private stateDirty = true;
   private tickets: TicketFile[] = [];
   private locks: LockFile[] = [];
-  private builders: BuildersView = { limit: 0, review_limit: null, seq: 0, last_grant: {}, jobs: [], line: [] };
+  private builders: BuildersView = { limit: 0, review_limit: null, session_limit: null, seq: 0, last_grant: {}, jobs: [], line: [] };
   private waits: WaitFile[] = [];
   private names: NameFile[] = [];
   private tags = new Map<string, string[]>(); // by session id

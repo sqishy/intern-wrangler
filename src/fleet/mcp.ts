@@ -122,12 +122,13 @@ export const TOOLS = [
   },
   {
     name: 'builders',
-    description: 'Show the builder limit, the running builds, the line and the reviews waiting. Give `limit` and / or `review_backlog` to change them, ONLY when the user asks ("increase builders to 6", "review backlog off"). Lowering the limit stops no running build.',
+    description: 'Show the builder limit, the running builds, the line and the reviews waiting. Give `limit`, `review_backlog` and / or `per_session` to change them, ONLY when the user asks ("increase builders to 6", "review backlog off", "max 4 per session"). Lowering the limit stops no running build.',
     inputSchema: {
       type: 'object',
       properties: {
         limit: { type: 'number', description: 'How many builds may run at once' },
         review_backlog: { description: 'How many finished builds may wait on his review before new builds stop starting: a number, or "off"', anyOf: [{ type: 'number' }, { type: 'string' }] },
+        per_session: { description: 'The most builds one session may run at once: a number, or "off"', anyOf: [{ type: 'number' }, { type: 'string' }] },
       },
     },
   },
@@ -136,7 +137,7 @@ export const TOOLS = [
 /** The builder list in words, for the tools' answers. */
 export function buildersText(s: BuildersFile, names: (id: string) => string = (id) => id.slice(0, 8)): string {
   const p = pausedBy(s);
-  const lines = [`Builders: ${runningCount(s)} of ${s.limit} running. Reviews waiting on the user: ${reviewCount(s)}${s.review_limit === null ? ' (review backlog off)' : ` of ${s.review_limit}`}.` +
+  const lines = [`Builders: ${runningCount(s)} of ${s.limit} running${s.session_limit === null ? '' : `, at most ${s.session_limit} per session`}. Reviews waiting on the user: ${reviewCount(s)}${s.review_limit === null ? ' (review backlog off)' : ` of ${s.review_limit}`}.` +
     (p === 'reviews' ? ' New builds are paused until he has reviewed some.' : '')];
   for (const j of s.jobs.filter((x) => x.state === 'running')) lines.push(`  running  ${j.id}  ${names(j.session_id)}  ${j.what}`);
   lineOrder(s).forEach((j, i) => lines.push(`  #${i + 1} in line  ${j.id}  ${names(j.session_id)}  ${j.what}${j.priority ? `  [priority${j.reason ? `: ${j.reason}` : ''}]` : ''}`));
@@ -213,6 +214,7 @@ export function callTool(name: string, a: Record<string, unknown>, session = SES
       const r = requestBuild(dir, session, s('what'), a.priority === true, s('reason'));
       if (r.granted) return text(`Granted: job ${r.job.id} has a builder slot (${r.running} of ${r.limit} running). Start the build now. When it is finished call build_done with job "${r.job.id}" and the path of its HTML review page; if it is abandoned call build_cancel.`);
       const why = r.paused === 'reviews' ? `${r.reviews} finished builds wait on the user's review (the backlog is ${r.review_limit}), so no new build starts until he has reviewed some`
+        : r.paused === null && r.session_limit !== null && r.session_running >= r.session_limit ? `this session already runs ${r.session_running} builds, the most one session may run at once`
         : `${r.running} of ${r.limit} builders are running`;
       return text(`Job ${r.job.id} is #${r.position} in line: ${why}. Do NOT start this build yet.\n` +
         `Run this as a background command (run_in_background) and end your turn or do other work; it exits when the build may start, and you will be woken:\n` +
@@ -233,8 +235,15 @@ export function callTool(name: string, a: Record<string, unknown>, session = SES
       return text(j.state === 'queued' ? `${j.id} left the line.` : j.state === 'running' ? `${j.id} gave up its slot.` : `${j.id} is off the review backlog.`);
     }
     case 'builders': {
-      const o: { limit?: number; review_limit?: number | null } = {};
+      const o: { limit?: number; review_limit?: number | null; session_limit?: number | null } = {};
       if (typeof a.limit === 'number' && Number.isFinite(a.limit)) o.limit = a.limit;
+      const ps = a.per_session;
+      if (typeof ps === 'number' && Number.isFinite(ps)) o.session_limit = ps > 0 ? ps : null;
+      else if (typeof ps === 'string' && ps.trim()) {
+        if (/^(off|none|no|0)$/i.test(ps.trim())) o.session_limit = null;
+        else if (/^\d+$/.test(ps.trim())) o.session_limit = Number(ps.trim());
+        else return text('per_session is a number or "off".', true);
+      }
       const rb = a.review_backlog;
       if (typeof rb === 'number' && Number.isFinite(rb)) o.review_limit = rb;
       else if (typeof rb === 'string' && rb.trim()) {

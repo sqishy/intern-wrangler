@@ -44,7 +44,7 @@ interface IdeApi extends LinkApi, ViewerApi {
   previousTabs(): Promise<{ sessionId: string; cwd: string }[]>;
   closeTicket(t: { sessionId: string; key: string; title: string; ticketId?: string }): Promise<boolean>;
   freeResource(resource: string): Promise<{ released: boolean; next: string | null }>;
-  setBuilders(o: { limit?: number; review_limit?: number | null }): Promise<boolean>;
+  setBuilders(o: { limit?: number; review_limit?: number | null; session_limit?: number | null }): Promise<boolean>;
   cancelBuild(job: string): Promise<boolean>;
   bumpBuild(job: string): Promise<boolean>;
   rename(sessionId: string, name: string): Promise<boolean>;
@@ -100,7 +100,7 @@ const KIND_LABEL: Record<string, string> = { decision: 'Decision', permission: '
 // sessionId: the session running in the tab now; spawnId: the one it was started with (they differ after /clear, core/clears.ts).
 interface Tab { id: string; sessionId: string; spawnId: string; cwd: string; started: number; alive: boolean; term: Terminal; fit: FitAddon; pane: HTMLDivElement; renderer: 'webgl' | 'dom'; gl: WebglAddon | null; glFailed: boolean }
 const tabs = new Map<string, Tab>();
-let snap: Snapshot = { at: Date.now(), builders: { limit: 0, review_limit: null, seq: 0, last_grant: {}, jobs: [], line: [] }, sessions: [], tickets: [], limits: [], chains: [], resources: [], names: [], messages: [], order: null, repos: [], sprint: { file: '', sprint: null, mtime: 0 }, reports: [], successors: {} };
+let snap: Snapshot = { at: Date.now(), builders: { limit: 0, review_limit: null, session_limit: null, seq: 0, last_grant: {}, jobs: [], line: [] }, sessions: [], tickets: [], limits: [], chains: [], resources: [], names: [], messages: [], order: null, repos: [], sprint: { file: '', sprint: null, mtime: 0 }, reports: [], successors: {} };
 let selected: { kind: 'tab'; id: string } | { kind: 'external'; sessionId: string } | { kind: 'viewer' } | null = null;
 let openTicket: string | null = null; // key of the ticket shown in the question pane (one session can have several)
 /** The key of a session's oldest open ticket, for places that open "that session's question". */
@@ -1799,11 +1799,17 @@ function renderQueue(now: number): void {
       stepper('Review backlog', b.review_limit === null ? 'off' : String(b.review_limit),
         () => ide.setBuilders({ review_limit: b.review_limit === null ? 8 : Math.max(1, b.review_limit - 1) }),
         () => ide.setBuilders({ review_limit: b.review_limit === null ? 8 : b.review_limit + 1 }),
-        small(b.review_limit === null ? 'Turn on' : 'Turn off', 'With the backlog off, builds keep starting however many wait on your review', () => ide.setBuilders({ review_limit: b.review_limit === null ? 8 : null })))),
+        small(b.review_limit === null ? 'Turn on' : 'Turn off', 'With the backlog off, builds keep starting however many wait on your review', () => ide.setBuilders({ review_limit: b.review_limit === null ? 8 : null }))),
+      stepper('Per session', b.session_limit == null ? 'off' : String(b.session_limit),
+        () => ide.setBuilders({ session_limit: b.session_limit == null ? Math.max(1, b.limit - 1) : Math.max(1, b.session_limit - 1) }),
+        () => ide.setBuilders({ session_limit: b.session_limit == null ? Math.max(1, b.limit - 1) : b.session_limit + 1 }),
+        small(b.session_limit == null ? 'Turn on' : 'Turn off', 'The most builds one session may run at once; off = only the overall limit counts', () => ide.setBuilders({ session_limit: b.session_limit == null ? Math.max(1, b.limit - 1) : null })))),
     reviewsFull ? h('p', { class: 'stuck-note' }, `New builds are paused: ${bReview.length} finished builds wait on your review (backlog ${b.review_limit}). Review some, raise the backlog or turn it off.`) : null,
     group('Running', 'No build running', bRunning.map((j) => jobRow(j, '', j.started ?? j.queued,
       small('Free', 'Take this slot back (the build is stuck or gone)', async () => { await ide.cancelBuild(j.id); logSent(`You freed the builder slot of "${j.what}".`); })))),
     group('In line', 'No build waiting', bLine.map((j, i) => jobRow(j, `${i + 1}.`, j.queued,
+      ...(b.session_limit != null && bRunning.filter((x) => x.session_id === j.session_id).length >= b.session_limit
+        ? [h('span', { class: 'muted', style: 'font-size:12px;white-space:nowrap', title: 'Its session already runs as many builds as one session may' }, 'session at its cap')] : []),
       ...(j.priority ? [] : [small('To front', 'Start this build next', () => ide.bumpBuild(j.id))]),
       small('Remove', 'Take it out of the line', async () => { await ide.cancelBuild(j.id); logSent(`You removed "${j.what}" from the builder line.`); })))),
     group('Waiting on your review', 'Nothing to review', bReview.map((j) => jobRow(j, '', j.finished ?? j.queued,

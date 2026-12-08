@@ -146,6 +146,30 @@ describe('builder limit', () => {
     expect(say('builders', { review_backlog: 5 })).toContain('of 5');
   });
 
+  it('per-session cap: 6 builders, at most 4 per session; a capped session waits and the slot goes to the next session', () => {
+    setLimits(dir, { limit: 6, session_limit: 4 });
+    for (const n of [1, 2, 3, 4]) expect(req('A', `a${n}`).granted).toBe(true);
+    const r = req('A', 'a5');
+    expect(r).toMatchObject({ granted: false, paused: null, session_running: 4, session_limit: 4 });
+    expect(r.position).toBe(1);
+    expect(req('B', 'b1').granted).toBe(true); // A is at its cap, so B goes past a5
+    expect(line()).toEqual(['a5']);
+    expect(done('a1')).toEqual(['a5']);
+    expect(String(callTool('builders', { per_session: 'off' }, 'A', dir).content[0].text)).not.toMatch(/per session/);
+    expect(readBuilders(dir).session_limit).toBeNull();
+    expect(String(callTool('builders', { per_session: 3 }, 'A', dir).content[0].text)).toMatch(/at most 3 per session/);
+  });
+
+  it('per-session cap: capped jobs come last in the shown line; priority waits for its session too', () => {
+    setLimits(dir, { limit: 2, session_limit: 1 });
+    req('A', 'a1'); req('B', 'b1');
+    req('A', 'a2', true); req('C', 'c1'); req('B', 'b2');
+    expect(states()).toMatchObject({ a1: 'running', b1: 'running', a2: 'queued' });
+    expect(line()[0]).toBe('c1');
+    expect(line()).toHaveLength(3);
+    expect(done('b1')).toEqual(['c1']);
+  });
+
   it('fleet await-build exits when the job gets its slot', async () => {
     setLimits(dir, { limit: 1 });
     const a = req('A', 'a1').job.id;
