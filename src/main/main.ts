@@ -13,6 +13,7 @@ import { autoNameFolder, firstPrompt, suggestName } from './autoName';
 import { FleetWatcher, defaultWatcherOptions, type Snapshot } from '../core/fleetWatcher';
 import { PtyHost, findOnPath, type HostedTab } from './ptyHost';
 import { PidChecker } from './procs';
+import { unfinishedSubagents } from '../core/subagents';
 import { isRunning } from '../core/transcript';
 import { currentSession } from '../core/clears';
 import { bumpBuild, cancelBuild, releaseBuilds, setLimits, tickBuilders } from '../fleet/builders';
@@ -458,7 +459,7 @@ app.whenReady().then(async () => {
   if (port && win) startDevControl(Number(port), { win, ptys, cpu, shotsDir: path.join(SCRATCH, 'shots') });
 
   // Updating the session host ends its sessions, so it waits until every hosted session is idle: not mid-turn, no background
-  // shells or agents, no subagent writing. Never forced: he ruled the force button out (2026-12-09, "never do that button. ever."),
+  // shells or agents, no subagent unfinished (his condition 2026-12-09, "so long as this includes sub agents too"). Never forced: he ruled the force button out (2026-12-09, "never do that button. ever."),
   // after it ended every session, busy ones included.
   const hostUpdate = { applying: false };
   setInterval(async () => {
@@ -466,7 +467,7 @@ app.whenReady().then(async () => {
     const live = ptys.list().filter((t) => t.alive);
     const busy = live.filter((t) => {
       const s = lastSnapshot?.sessions.find((x) => x.sessionId === t.sessionId);
-      return !s || s.midTurn || s.backgroundTasks > 0 || subagentsActive(s.file);
+      return !s || s.midTurn || s.backgroundTasks > 0 || subagentsActive(s.file) || unfinishedSubagents(s.file) > 0;
     }).map((t) => lastSnapshot?.sessions.find((x) => x.sessionId === t.sessionId)?.title ?? t.sessionId.slice(0, 8));
     win?.webContents.send('host:update', { waitingFor: busy, live: live.length });
     if (busy.length) return;

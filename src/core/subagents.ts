@@ -72,3 +72,45 @@ export function countWorkingSubagents(transcript: string, now = Date.now()): num
   }
   return n;
 }
+
+/** `lines`: the tail of a subagent transcript. True when it is over for good: its report went back (handback) or it approved shutdown. */
+export function subagentDone(lines: string[]): boolean {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i];
+    if (!CONV.test(l.slice(0, 4000))) continue;
+    let o: { type?: string; toolEndsTurn?: boolean; toolUseResult?: { success?: boolean; request_id?: unknown } };
+    try { o = JSON.parse(l); } catch { continue; }
+    return o.type === 'user' && (!!o.toolEndsTurn || approvedShutdown(o.toolUseResult));
+  }
+  return false;
+}
+
+/**
+ * Subagents that may still have work going, for the session host update (his condition 2026-12-09: the idle update must
+ * include subagents). Wider than countWorkingSubagents: a subagent between turns that waits on its own background job (a
+ * render, a bake) counts too. Any subagent written in the last 30 min that has not finished (meta.json) or handed back.
+ */
+export function unfinishedSubagents(transcript: string, now = Date.now()): number {
+  const dir = path.join(transcript.replace(/\.jsonl$/, ''), 'subagents');
+  let names: string[];
+  try { names = fs.readdirSync(dir); } catch { return 0; }
+  let n = 0;
+  for (const name of names) {
+    if (!name.endsWith('.jsonl')) continue;
+    const file = path.join(dir, name);
+    let st: fs.Stats;
+    try { st = fs.statSync(file); } catch { continue; }
+    if (now - st.mtimeMs > SUBAGENT_STALE_MS || metaFinished(file.replace(/\.jsonl$/, '.meta.json'))) continue;
+    try {
+      const len = Math.min(TAIL, st.size);
+      const buf = Buffer.alloc(len);
+      const fd = fs.openSync(file, 'r');
+      try { fs.readSync(fd, buf, 0, len, st.size - len); } finally { fs.closeSync(fd); }
+      const lines = buf.toString('utf8').split('\n');
+      if (st.size > len) lines.shift();
+      if (subagentDone(lines.filter((l) => l.trim()))) continue;
+    } catch { /* unreadable: counted, to be safe */ }
+    n++;
+  }
+  return n;
+}
