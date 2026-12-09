@@ -162,7 +162,7 @@ export function requestBuild(dir: string, sessionId: string, what: string, prior
 export function pageProblem(page: string): string | null {
   if (/^https?:\/\//i.test(page)) return null;
   if (!/\.html?$/i.test(page)) return 'the review page must be an HTML file (.html), with the pictures and the questions on it';
-  if (!path.isAbsolute(page)) return 'give the full path of the review page (C:/...)';
+  if (!path.isAbsolute(page)) return 'give the full path of the review page';
   if (!fs.existsSync(page)) return `no such file: ${page}`;
   return null;
 }

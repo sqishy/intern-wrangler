@@ -1,4 +1,4 @@
-// Finds things worth clicking in a line of terminal text: http(s) URLs and file paths (Windows C:/... or C:\..., Git Bash /c/...,
+// Finds things worth clicking in a line of terminal text: http(s) URLs and file paths (Windows C:/... or C:\..., Git Bash /c/..., macOS /Users/...,
 // home ~/..., and relative paths such as docs/x.md, which the caller links only when the file exists). Pure, no fs.
 
 export interface FoundLink {
@@ -16,6 +16,8 @@ const URL_RE = /\bhttps?:\/\/[^\s<>"'`]+/g;
 const QUOTED_WIN_RE = /([`"'])([A-Za-z]:[\\/][^`"'\r\n<>|*?]*)\1/g;
 const WIN_RE = /(?<![\w/\\.-])[A-Za-z]:[\\/][^\s"'`<>|*?]*/g;
 const BASH_RE = /(?<![\w/\\.:~-])\/[A-Za-z]\/[^\s"'`<>|*?]*/g;
+// macOS / Linux absolute: two or more segments, so slash commands (/clear) are not taken.
+const POSIX_RE = /(?<![\w/\\.:~-])\/[\w.@+-]+\/[^\s"'`<>|*?]*/g;
 const HOME_RE = /(?<![\w/\\.:~-])~[\\/][^\s"'`<>|*?]*/g;
 // Relative: a/b(/c...) or a bare name.ext; no scheme, no drive.
 const REL_RE = /(?<![\w/\\.:~@-])(?:\.{1,2}[\\/])?(?:[\w.@-]+[\\/])*[\w@-][\w.@-]*\.[A-Za-z0-9]{1,8}(?::\d+(?::\d+)?)?(?![\w\\/])|(?<![\w/\\.:~@-])(?:\.{1,2}[\\/])?[\w.@-]+(?:[\\/][\w.@-]+)+[\\/]?/g;
@@ -51,6 +53,7 @@ export function findLinks(text: string): FoundLink[] {
   for (const m of text.matchAll(QUOTED_WIN_RE)) add(m.index! + 1, m[2], 'path', false);
   for (const m of text.matchAll(WIN_RE)) add(m.index!, m[0], 'path', false);
   for (const m of text.matchAll(BASH_RE)) add(m.index!, m[0], 'path', false, fromGitBash);
+  for (const m of text.matchAll(POSIX_RE)) add(m.index!, m[0], 'path', false);
   for (const m of text.matchAll(HOME_RE)) add(m.index!, m[0], 'path', false);
   for (const m of text.matchAll(REL_RE)) {
     if (/^v?[\d.]+[a-z]{0,2}$/i.test(stripLineCol(m[0]))) continue; // version numbers (v2.1.334), "1.5x"

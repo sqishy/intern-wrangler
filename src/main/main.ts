@@ -383,7 +383,7 @@ app.whenReady().then(async () => {
     try {
       let p = fromGitBash(t);
       if (/^~[\\/]/.test(p)) p = path.join(os.homedir(), p.slice(2));
-      if (!path.isAbsolute(p) || /^[\\/][^\\/]/.test(p)) { if (!cwd || /^[\\/]/.test(p)) return null; p = path.resolve(cwd, p); }
+      if (!path.isAbsolute(p) || (process.platform === 'win32' && /^[\\/][^\\/]/.test(p))) { if (!cwd || /^[\\/]/.test(p)) return null; p = path.resolve(cwd, p); }
       const st = fs.statSync(p);
       return { abs: path.normalize(p), dir: st.isDirectory() };
     } catch { return null; }

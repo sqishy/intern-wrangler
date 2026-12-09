@@ -8,7 +8,7 @@
   --bg: #141517; --panel: #17191c; --bar: #1b1d21; --line: #2a2d33; --line2: #22252a; --term: #101113;
   --text: #e6e8eb; --muted: #9ba1aa; --soft: #aeb3bb; --chip: #23262b; --sel: #262a31; --blue: #8ab4f8;
   --amber: #f5a04a; --tab-sel: #2b3b55; --tab-sel-border: #4a7bd0;
-  --mono: 'JetBrains Mono', 'Cascadia Mono', Consolas, monospace;
+  --mono: 'JetBrains Mono', 'Cascadia Mono', Consolas, Menlo, monospace;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -283,7 +283,7 @@ button, input { font-family: inherit; }
 .md-body h1, .md-body h2, .md-body h3, .md-body h4 { margin: 1.4em 0 .6em; line-height: 1.25; color: #f0f1f3; }
 .md-body h1 { font-size: 1.9em; } .md-body h2 { font-size: 1.45em; } .md-body h3 { font-size: 1.2em; }
 .md-body a { color: #548af7; text-decoration: none; cursor: pointer; } .md-body a:hover { text-decoration: underline; }
-.md-body code { font-family: 'JetBrains Mono', Consolas, monospace; font-size: .86em; padding: .15em .4em; border-radius: 4px; background: #2b2d30; }
+.md-body code { font-family: 'JetBrains Mono', Consolas, Menlo, monospace; font-size: .86em; padding: .15em .4em; border-radius: 4px; background: #2b2d30; }
 .md-body pre.hljs { padding: 12px 14px; border-radius: 6px; background: #2b2d30; overflow-x: auto; line-height: 1.45; }
 .md-body pre code { padding: 0; background: none; font-size: 13px; }
 .md-body blockquote { margin: 0 0 1em; padding: 0 1em; color: #9da0a8; border-left: 3px solid #43454a; }

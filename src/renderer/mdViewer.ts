@@ -78,12 +78,12 @@ export { isMd as isMarkdownPath };
 /** Folder of a Windows or POSIX path. */
 function dirOf(p: string): string { return p.replace(/[\\/][^\\/]*$/, ''); }
 /** Join and normalize ("..", "."), keeping the drive. */
-function joinPath(dir: string, rel: string): string {
+export function joinPath(dir: string, rel: string): string {
   if (/^[A-Za-z]:[\\/]/.test(rel) || rel.startsWith('/') || rel.startsWith('\\')) return rel;
   const parts = `${dir}/${rel}`.split(/[\\/]+/);
   const out: string[] = [];
   for (const s of parts) { if (s === '..') out.pop(); else if (s !== '.' && s !== '') out.push(s); }
-  return out.join('\\');
+  return dir.startsWith('/') ? '/' + out.join('/') : out.join('\\'); // macOS keeps its root and separator
 }
 const slug = (s: string) => s.trim().toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, '').replace(/\s+/g, '-');
 
@@ -92,12 +92,19 @@ export function renderMarkdown(text: string): string {
   return DOMPurify.sanitize(md.render(text), { ADD_ATTR: ['checked', 'disabled'] });
 }
 
-/** Local images in rendered Markdown: relative ones resolve against baseDir, absolute C:/ ones become file:/// URLs. */
+/** Local images in rendered Markdown: relative ones resolve against baseDir, absolute ones become file:/// URLs. */
 export function fixImages(el: HTMLElement, baseDir: string): void {
   for (const img of el.querySelectorAll('img')) {
     const src = img.getAttribute('src') ?? '';
-    if (src && !/^(https?:|data:|file:)/i.test(src)) img.src = 'file:///' + joinPath(baseDir, decodeURI(src)).replace(/\\/g, '/');
+    if (src && !/^(https?:|data:|file:)/i.test(src)) img.src = fileUrlOf(joinPath(baseDir, decodeURI(src)));
   }
+}
+
+const fileUrlOf = (p: string) => 'file:///' + p.replace(/\\/g, '/').replace(/^\/+/, '');
+/** file:///C:/x -> C:/x, file:///Users/x -> /Users/x */
+export function pathOfFileUrl(href: string): string {
+  const p = decodeURI(href.replace(/^file:\/*/i, ''));
+  return /^[A-Za-z]:/.test(p) ? p : '/' + p;
 }
 
 /**
@@ -111,7 +118,7 @@ export function markdownLinkClick(e: MouseEvent, api: ViewerApi, say: (m: string
   const href = a.getAttribute('href') ?? '';
   if (!href || href.startsWith('#')) return true;
   if (/^https?:/i.test(href)) { void api.openUrl(href); return true; }
-  if (/^file:/i.test(href)) { void api.openPath(decodeURI(href.replace(/^file:\/*/i, ''))); return true; }
+  if (/^file:/i.test(href)) { void api.openPath(pathOfFileUrl(href)); return true; }
   if (/^[a-z][a-z0-9+.-]*:/i.test(href) && !/^[A-Za-z]:[\\/]/.test(href)) return true;
   const target = joinPath(baseDir, decodeURI(href.replace(/[#?].*$/, '')));
   void api.resolvePaths(null, [target]).then(([r]) => {
@@ -203,7 +210,7 @@ export class MdViewer {
   private fixUp(dir: string): void {
     for (const img of this.body.querySelectorAll('img')) {
       const src = img.getAttribute('src') ?? '';
-      if (src && !/^(https?:|data:|file:)/i.test(src)) img.src = 'file:///' + joinPath(dir, decodeURI(src)).replace(/\\/g, '/');
+      if (src && !/^(https?:|data:|file:)/i.test(src)) img.src = fileUrlOf(joinPath(dir, decodeURI(src)));
     }
     const used = new Map<string, number>();
     for (const hd of this.body.querySelectorAll('h1, h2, h3, h4, h5, h6')) {

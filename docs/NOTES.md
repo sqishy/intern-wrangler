@@ -695,3 +695,8 @@ time, with a fair line and priority; to keep reviews from flooding him and token
   and `PidChecker` listed no claude processes, so sessions without a SessionEnd stayed `liveness: 'unknown'` (= running)
   and "Show ended sessions" had nothing to hide ("13 running" with 2 claude processes). `PidChecker` now uses
   `ps -axww -o pid=,lstart=,args=` (LC_ALL=C) off Windows. The hook still records no pid on macOS (global file; not changed).
+- **macOS paths (2026-12-09).** Terminal links missed `/Users/...` (no POSIX pattern in `src/core/links.ts`, and
+  `path:resolve` rejected root-relative paths on every platform; now only on Windows). The Markdown viewer's `joinPath`
+  dropped the leading `/` and joined with `\`, and `file:///` links lost the `/`; both now keep a POSIX root. The fonts
+  fall back to Menlo (none of JetBrains Mono / Cascadia / Consolas is on the Mac). Agent-facing text no longer says `C:/`.
+  Not changed: the Mark stutter button's `E:/cpu-log` (a debug tool he plans to remove).

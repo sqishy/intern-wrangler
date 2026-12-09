@@ -81,7 +81,7 @@ export const TOOLS = [
         text: { type: 'string', description: 'The update, in Markdown, a few lines to a short paragraph or list' },
         links: {
           type: 'array', description: 'Images, artifacts, files or pages to show with it',
-          items: { type: 'object', properties: { label: { type: 'string' }, target: { type: 'string', description: 'Absolute path (C:/...) or URL' } }, required: ['target'] },
+          items: { type: 'object', properties: { label: { type: 'string' }, target: { type: 'string', description: 'Absolute path or URL' } }, required: ['target'] },
         },
       },
       required: ['text'],
@@ -107,7 +107,7 @@ export const TOOLS = [
       type: 'object',
       properties: {
         job: { type: 'string', description: 'The job id from build_request, e.g. "b-mxc1a2b3-4d5e"' },
-        page: { type: 'string', description: 'Full path of the HTML review page (C:/.../review.html), or a URL' },
+        page: { type: 'string', description: 'Full path of the HTML review page (.../review.html), or a URL' },
         title: { type: 'string', description: 'A few words for the review in his list (optional)' },
         question: { type: 'string', description: 'What he should look at or decide (optional)' },
         no_review: { type: 'boolean', description: 'Nothing for him to review (e.g. a placement you checked yourself)' },

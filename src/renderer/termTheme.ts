@@ -35,7 +35,7 @@ export const TERMINAL_THEME: ITheme = {
   brightWhite: '#ffffff',
 };
 
-export const TERMINAL_FONT_FAMILY = "'JetBrains Mono', 'Cascadia Mono', Consolas, monospace";
+export const TERMINAL_FONT_FAMILY = "'JetBrains Mono', 'Cascadia Mono', Consolas, Menlo, monospace";
 
 export const TERMINAL_OPTIONS: ITerminalOptions = {
   fontFamily: TERMINAL_FONT_FAMILY,

@@ -19,7 +19,7 @@ export function requestText(roundId: string): string {
     `[Status report ${roundId}] The user asks every session for a short status update.`,
     `Finish the step you are on first (do not drop your work), then call the fleet tool \`report\` with round "${roundId}":`,
     'what you finished, what you are doing now, what comes next, and anything stuck or waiting on him or on another session,',
-    'in Markdown, written for him. Put images, screenshots, artifacts, docs or files worth looking at in `links` (full C:/ paths or URLs).',
+    'in Markdown, written for him. Put images, screenshots, artifacts, docs or files worth looking at in `links` (full paths or URLs).',
     'Then carry on with your work; no other reply is needed.',
   ].join(' ');
 }

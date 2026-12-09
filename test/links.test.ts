@@ -38,4 +38,8 @@ describe('findLinks', () => {
   it('finds home paths', () => {
     expect(pick('in ~/.claude/fleet/names/x.json').map((l) => l.target)).toEqual(['~/.claude/fleet/names/x.json']);
   });
+  it('finds macOS absolute paths, not slash commands', () => {
+    expect(pick('wrote /Users/me/IdeaProjects/x/docs/NOTES.md:12, then /clear').map((l) => l.target)).toEqual(['/Users/me/IdeaProjects/x/docs/NOTES.md']);
+    expect(pick('open `/tmp/a b/c.txt` or (/var/log/x.log).').map((l) => l.target)).toContain('/var/log/x.log');
+  });
 });
