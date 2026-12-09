@@ -1,6 +1,7 @@
 // The fleet MCP server: one per session, over stdio (newline-delimited JSON-RPC 2.0).
 // Started by Claude Code from the --mcp-config the app writes for each hosted tab:  node out/fleet/mcp.js --session <id>
-// Tools: ask, close, rename, who, wait_for, done_waiting, lock, unlock, report, build_request, build_done, build_cancel, builders. Rules for agents: docs/agent-rules.md.
+// Tools: ask, close, rename, who, wait_for, done_waiting, lock, unlock, report, build_request, build_done, build_cancel, builders, and the
+// session API (beta): session_spawn, session_prompt, session_read, session_end. Rules for agents: docs/agent-rules.md.
 import * as path from 'node:path';
 import * as readline from 'node:readline';
 import { readClaudeSessions } from '../core/claudeSessions';
@@ -11,6 +12,7 @@ import {
   cleanName, clearWait, closeTickets, createTicket, fleetDir, hasTag, lock, setName, readRoster, roundFor, setWait, unlock, writeReply,
   type ReportLink, type TicketKind,
 } from './store';
+import { awaitResult, lastMessages, submitRequest, transcriptOf, MAX_PER_PARENT, type SessionOp } from './sessions';
 
 const arg = (name: string) => { const i = process.argv.indexOf(`--${name}`); return i >= 0 ? process.argv[i + 1] : undefined; };
 const SESSION = arg('session') ?? process.env.AGENT_IDE_SESSION_ID ?? '';
@@ -131,6 +133,43 @@ export const TOOLS = [
         per_session: { description: 'The most builds one session may run at once: a number, or "off"', anyOf: [{ type: 'number' }, { type: 'string' }] },
       },
     },
+  },
+  {
+    name: 'session_spawn',
+    description: `BETA, only with the user's yes for this job (agent rule 12). Start a new Claude Code session as a tab in his app, with a first prompt (its brief). Unlike a subagent it is a full session he can see, talk to and answer questions from, it has its own status row, and it wakes reliably from its own background commands. Use it for long jobs he may want to watch or steer (a build, a long render or bake); keep subagents for lookups and short decided jobs. At most ${MAX_PER_PARENT} running at once per session. The answer gives its id and a command that waits until it is done.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Its name in his app, 2-4 words, e.g. "Halcyra builder"' },
+        cwd: { type: 'string', description: 'Full path of the folder it works in (its project)' },
+        prompt: { type: 'string', description: 'The brief: everything it needs, as for a subagent. It is told the prompt comes from you, not the user.' },
+        model: { type: 'string', description: 'Optional: opus, sonnet, haiku or a full model id (default: his default model)' },
+      },
+      required: ['name', 'cwd', 'prompt'],
+    },
+  },
+  {
+    name: 'session_prompt',
+    description: 'BETA. Type a message into a session you started with session_spawn (only those), as its next prompt. Refused while it is working, or waiting on the user (a question or a permission prompt: only he answers those). The answer gives a command that waits until it is done.',
+    inputSchema: {
+      type: 'object',
+      properties: { session: { type: 'string', description: 'Its 8-character id' }, text: { type: 'string', description: 'The message' } },
+      required: ['session', 'text'],
+    },
+  },
+  {
+    name: 'session_read',
+    description: 'BETA. The last messages of a session (its own words from its transcript, not the screen) and its state. Works on any session in the fleet.',
+    inputSchema: {
+      type: 'object',
+      properties: { session: { type: 'string', description: 'Its 8-character id (from session_spawn or who)' }, messages: { type: 'number', description: 'How many of its last messages (default 1, at most 10)' } },
+      required: ['session'],
+    },
+  },
+  {
+    name: 'session_end',
+    description: 'BETA. End a session you started with session_spawn, when its work is done and its report is in (closes its tab; its transcript stays and can be resumed).',
+    inputSchema: { type: 'object', properties: { session: { type: 'string', description: 'Its 8-character id' } }, required: ['session'] },
   },
 ];
 
@@ -273,6 +312,49 @@ export function callTool(name: string, a: Record<string, unknown>, session = SES
   }
 }
 
+// ---------- the session API (beta): the app carries out spawn / prompt / end; read needs no app ----------
+
+export const SESSION_TOOLS = new Set(['session_spawn', 'session_prompt', 'session_read', 'session_end']);
+
+function awaitCommand(child: string, since: number, session: string): string {
+  return `node "${CLI}" await-session ${child} --since ${since} --session ${session}`;
+}
+
+export async function callSessionTool(name: string, a: Record<string, unknown>, session = SESSION, dir = DIR): Promise<ReturnType<typeof text>> {
+  if (!session) return text('fleet: this server was started without --session <id>, so it cannot tell who you are.', true);
+  session = currentSession(readSuccessors(dir), session);
+  const s = (k: string) => (typeof a[k] === 'string' ? (a[k] as string).trim() : '');
+  if (name === 'session_read') {
+    const ref = s('session').toLowerCase();
+    if (!ref) return text('session_read needs session: its 8-character id.', true);
+    const roster = readRoster(dir);
+    const hit = roster?.sessions.filter((x) => x.id.toLowerCase().startsWith(ref)) ?? [];
+    const id = hit.length === 1 ? hit[0].id : ref.length === 36 ? ref : null;
+    if (!id) return text(hit.length > 1 ? `"${ref}" matches ${hit.length} sessions; give more of the id.` : `No running session "${ref}" in the roster (it may have ended; give the full id to read its transcript).`, true);
+    const file = transcriptOf(id);
+    if (!file) return text(`No transcript for ${id} yet (it may still be starting).`, true);
+    const n = Math.max(1, Math.min(10, typeof a.messages === 'number' ? Math.floor(a.messages) : 1));
+    const msgs = lastMessages(file, n);
+    const entry = hit[0];
+    const head = entry ? `${entry.title} (${id.slice(0, 8)}), state: ${entry.state}${entry.state === 'you' ? ' (waiting on the user)' : ''}.` : `${id.slice(0, 8)}, not running.`;
+    return text([head, msgs.length ? `Its last ${msgs.length === 1 ? 'message' : `${msgs.length} messages`}:` : 'It has written nothing yet.', ...msgs.map((m, i) => `--- ${i + 1} ---\n${m}`)].join('\n'));
+  }
+  const op: SessionOp = name === 'session_spawn' ? 'spawn' : name === 'session_prompt' ? 'prompt' : 'end';
+  const args: Record<string, string> = {};
+  for (const k of ['name', 'cwd', 'prompt', 'model', 'session', 'text']) if (s(k)) args[k] = op === 'spawn' && k === 'prompt' ? (a[k] as string) : s(k);
+  if (op === 'prompt' && typeof a.text === 'string') args.text = a.text;
+  const req = submitRequest(dir, session, op, args);
+  const r = await awaitResult(dir, req.id);
+  if (!r) return text('The Intern Wrangler app did not answer (it is closed or busy), so nothing was done. The session API needs the app running.', true);
+  if (!r.ok) return text(r.message, true);
+  if (op === 'end') return text(r.message);
+  const child = r.session!;
+  return text(`${r.message}\n` +
+    `To wait until it is done (its turn ends, it asks the user something, or it ends), run this as a background command (run_in_background) and end your turn or do other work; you are woken when it exits, and the Resources tab shows you waiting on it meanwhile:\n` +
+    `${awaitCommand(child.slice(0, 8), r.at ?? Date.now(), session)}\n` +
+    `Then call session_read with session "${child.slice(0, 8)}" for what it said.`);
+}
+
 // ---------- JSON-RPC over stdio ----------
 function send(msg: unknown): void { process.stdout.write(JSON.stringify(msg) + '\n'); }
 
@@ -291,7 +373,9 @@ function handle(m: { id?: number | string; method?: string; params?: Record<stri
     case 'tools/list': return reply({ tools: TOOLS });
     case 'tools/call': {
       const p = m.params as { name?: string; arguments?: Record<string, unknown> } | undefined;
-      try { return reply(callTool(p?.name ?? '', p?.arguments ?? {})); } catch (e) { return reply(text(`fleet error: ${e}`, true)); }
+      const nm = p?.name ?? '';
+      if (SESSION_TOOLS.has(nm)) { callSessionTool(nm, p?.arguments ?? {}).then(reply, (e) => reply(text(`fleet error: ${e}`, true))); return; }
+      try { return reply(callTool(nm, p?.arguments ?? {})); } catch (e) { return reply(text(`fleet error: ${e}`, true)); }
     }
     default:
       if (m.method?.startsWith('notifications/')) return; // initialized, cancelled: nothing to do

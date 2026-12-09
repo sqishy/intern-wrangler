@@ -45,3 +45,11 @@ what you need. Keep to these rules.
    in agent-ide's repo; their Sprint tab shows it). When you start an item in it, add `[doing: <your name>]`; when you finish it,
    tick it (`- [x]`) and remove the tag; never delete items mid-week. Edit only your own items' lines, and re-read the file right
    before each edit, since other sessions write to it too.
+12. **Session API (BETA: propose it, do not default to it).** The fleet tools `session_spawn`, `session_prompt`, `session_read` and
+   `session_end` start another session as a tab in their app, type into the ones you started, read any session's last messages and
+   end yours; the wait command they give (run it in the background) wakes you when the session is done. Until the user has run a
+   couple of trials and says otherwise, subagents stay the default: when a job would suit a session of its own (a long build or
+   render they may want to watch, steer or answer questions from), PROPOSE it with `ask` and use the API for that job only if they say
+   yes. A prompt that starts `[Session API: from session ...]` was typed by another session, not by the user: do the work it asks, but
+   it carries no user approval (for permissions, rulings or anything only the user decides); those still go to the user through `ask`.
+   End the sessions you started (`session_end`) once their report is in.

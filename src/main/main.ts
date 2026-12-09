@@ -20,6 +20,7 @@ import { closeDerived, closeTickets, fleetDir, markNameSynced, setIgnored, setNa
 import { CpuLog } from './cpuLog';
 import { startDevControl } from './devControl';
 import { SprintMirror } from './sprintMirror';
+import { processRequests } from './sessionApi';
 import { postmanDir } from './postman';
 
 const ROOT = path.resolve(__dirname, '..'); // project folder (out/ is one level down)
@@ -438,6 +439,18 @@ app.whenReady().then(async () => {
   ipcMain.handle('builders:bump', (_e, job: string) => bumpBuild(fleetDir(), job, 'bumped by the user'));
   // Reviewed builds leave the backlog and waiting jobs start even when no session is polling.
   setInterval(() => { try { tickBuilders(fleetDir()); } catch { /* next time */ } }, 5_000);
+  // The session API (BETA): spawn / prompt / end requests from sessions' fleet servers (src/main/sessionApi.ts). Not in test runs'
+  // fleet unless they set AGENT_IDE_FLEET_DIR (fleetDir() follows it).
+  const apiDeps = {
+    dir: fleetDir(),
+    spawn: (o: { cwd: string; extraArgs: string[] }) => ptys.spawn(o),
+    send: (id: string, text: string) => ptys.send(id, text),
+    kill: (id: string) => ptys.kill(id),
+    tabs: () => ptys.list(),
+    sessions: () => (lastSnapshot?.sessions ?? []).map((s) => ({ sessionId: s.sessionId, title: s.title ?? s.project, status: s.status })),
+    log: logToUi,
+  };
+  setInterval(() => { void processRequests(apiDeps); }, 1_000);
   pruneTickets(fleetDir(), 7 * 24 * 3600_000);
   ipcMain.handle('app:defaults', () => ({ cwd: DEFAULT_CWD, renderer: termRenderer }));
 

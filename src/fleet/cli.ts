@@ -7,11 +7,15 @@
 //   node out/fleet/cli.js await-build <job id> [--timeout-min 600]
 //       Exits 0 as soon as the build job has a builder slot (src/fleet/builders.ts); 2 if the job is gone, 3 on timeout. Each poll
 //       also brings the builder list up to date, so waiting jobs start without the app.
+//   node out/fleet/cli.js await-session <id prefix> --since <ms epoch> [--session <waiting session id>] [--timeout-min 720]
+//       Session API (beta, src/fleet/sessions.ts): exits once that session is done after --since: its turn ended (0), it waits on
+//       the user (4), it looks stalled (5) or it ended (6); 2 if it never showed up, 3 on timeout. With --session the waiter is shown
+//       on the Resources tab as waiting on it meanwhile.
 //   node out/fleet/cli.js builders [--limit n] [--review-backlog n|off] [--per-session n|off]    show or change the builder limit
 //   node out/fleet/cli.js status                    locks, lines and waits, as JSON
 //   node out/fleet/cli.js unlock <resource> --force  free a resource whose holder is stuck (gives it to the next in line)
 import { readBuilders, setLimits, tickBuilders } from './builders';
-import { fleetDir, listLocks, listWaits, lock, readLock, resourceKey, unlock } from './store';
+import { clearWait, fleetDir, listLocks, listWaits, lock, readLock, readRoster, resourceKey, setWait, unlock } from './store';
 
 const argv = process.argv.slice(2);
 const opt = (name: string) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : undefined; };
@@ -51,6 +55,35 @@ function main(): void {
       }
       if (!j || j.state !== 'queued') { console.log(`Build job ${what} is not in line (cancelled, or its session ended). Call build_request again.`); process.exit(2); }
       if (Date.now() > deadline) { console.log(`Build job ${what} is still in line after the timeout. Run this command again to keep waiting.`); process.exit(3); }
+      setTimeout(tick, 2000);
+    };
+    tick();
+    return;
+  }
+  if (cmd === 'await-session' && what) {
+    const since = Number(opt('since') ?? Date.now());
+    const waiter = opt('session');
+    const deadline = Date.now() + Number(opt('timeout-min') ?? 720) * 60_000;
+    const started = Date.now();
+    const prefix = what.toLowerCase();
+    let seen: { id: string; title: string } | null = null;
+    if (waiter) setWait(dir, waiter, { type: 'agent', id: prefix.slice(0, 8), why: 'its turn to finish (session API)' });
+    const done = (code: number, msg: string) => { if (waiter) clearWait(dir, waiter); console.log(msg); process.exit(code); };
+    const tick = () => {
+      const e = readRoster(dir)?.sessions.find((x) => x.id.toLowerCase().startsWith(prefix));
+      const name = e ? `${e.title} (${e.id.slice(0, 8)})` : seen ? `${seen.title} (${seen.id.slice(0, 8)})` : prefix;
+      const read = `Call session_read with session "${prefix.slice(0, 8)}" for what it said.`;
+      if (e) seen = { id: e.id, title: e.title };
+      // The roster lists running sessions only: one that was there and is gone has ended.
+      if (!e && seen) return done(6, `${name} has ended. ${read}`);
+      if (!e && Date.now() - started > 3 * 60_000) return done(2, `No session "${prefix}" showed up in the roster in 3 minutes (is the app running? did it start?).`);
+      if (e && e.last_activity >= since) {
+        if (e.state === 'ended') return done(6, `${name} has ended. ${read}`);
+        if (e.state === 'you') return done(4, `${name} is waiting on the user (a question or a permission prompt); only he answers those. ${read}`);
+        if (e.state === 'stalled') return done(5, `${name} looks stalled: working, but nothing new for a while. ${read}`);
+        if (e.state === 'finished' || e.state === 'other' || e.state === 'subagents') return done(0, `${name} is done with its turn${e.state === 'other' ? ' and now waits on something else' : e.state === 'subagents' ? ' (its subagents or background tasks still run)' : ''}. ${read}`);
+      }
+      if (Date.now() > deadline) return done(3, `${name} is still busy after the timeout. Run this command again to keep waiting.`);
       setTimeout(tick, 2000);
     };
     tick();

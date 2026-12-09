@@ -700,3 +700,24 @@ time, with a fair line and priority; to keep reviews from flooding him and token
   dropped the leading `/` and joined with `\`, and `file:///` links lost the `/`; both now keep a POSIX root. The fonts
   fall back to Menlo (none of JetBrains Mono / Cascadia / Consolas is on the Mac). Agent-facing text no longer says `C:/`.
   Not changed: the Mark stutter button's `E:/cpu-log` (a debug tool he plans to remove).
+
+## Session API (BETA, 2026-12-09)
+
+His ask, after comparing the app with herdr (whose agents drive it through a socket API): let a session start, prompt, read and wait
+on other sessions as app tabs, as an alternative to subagents. His terms: "its beta and agents can propose using it but shouldn't use
+it as the default until we've done a couple trial runs" (agent rule 12).
+- Tools (fleet MCP, `src/fleet/mcp.ts` callSessionTool): `session_spawn(name, cwd, prompt, model?)`, `session_prompt(session, text)`,
+  `session_read(session, messages?)`, `session_end(session)`. Waiting is a background command like `lock`'s:
+  `fleet await-session <id8> --since <ms> --session <waiter>` (exit 0 done, 4 waits on the user, 5 stalled, 6 ended, 2 never showed,
+  3 timeout); it sets a wait_for line meanwhile so the Resources tab shows who waits on whom.
+- Only the app holds the session host, so spawn / prompt / end go as request files: `~/.claude/fleet/requests/<id>.json`, answered
+  in `<id>.result.json` by the main process's 1 s loop (`src/main/sessionApi.ts`). The tool waits 30 s for the answer, then deletes
+  its request so it is never carried out late; the app drops requests older than 60 s. Read and wait need no app action (transcript
+  and roster).
+- The first prompt is claude's prompt argument (tested 2026-12-09 through node-pty on Windows: newlines, quotes, `&`, `%` and a
+  leading-dash line arrive exactly). Every typed prompt starts with `[Session API: from session "<name>" (<id8>), not from the user]`
+  (that header also keeps a brief from starting with a dash).
+- Safety in the beta: prompt and end work only on the caller's own children (`~/.claude/fleet/spawned.json`); prompt is refused while
+  the child is working or waits on the user (a permission prompt is never answered by another session); at most 3 live children per
+  session and 6 across the fleet; spawned sessions are tagged "spawned" and named.
+- The renderer needs no change: it attaches every new host tab it is told about (onHostTabs).
