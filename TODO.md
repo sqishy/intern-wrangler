@@ -43,6 +43,6 @@ Open work only, in the format of docs/TODO-FORMAT.md (the Todo tab reads it). Fi
 - [ ] Trial runs of the session API, then decide whether it may become a default [waits: user]
   Built 2026-12-09 (docs/NOTES.md "Session API"): fleet tools session_spawn / session_prompt / session_read / session_end and
   `fleet await-session`. Agent rule 12: agents propose it with `ask` and use it only on his yes. Suggested first trial: the next
-  Cobblemon city build (Halcyra) as a spawned session instead of a `worker` subagent. Needs the app restarted (main process) and
-  sessions started after that (their fleet server and rules are read at start). Open: spawned sessions do not get worker.md's
+  Cobblemon city build (Halcyra) as a spawned session instead of a `worker` subagent. Checked live 2026-12-09 (spawn, prompt,
+  refusal while working, wait through a 17 s turn, read, end); only sessions started after that day's app restart have the tools. Open: spawned sessions do not get worker.md's
   350k compaction; a "started by" line in the Status column; folders not yet trusted stop at Claude Code's trust prompt.
