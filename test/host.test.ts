@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -7,7 +7,9 @@ import { HostClient, installHost, startHost } from '../src/main/hostClient';
 
 const ROOT = path.resolve(__dirname, '..');
 let home: string;
-const pipe = `\\\\.\\pipe\\agent-ide-host-test-${process.pid}`;
+const pipe = process.platform === 'win32'
+  ? `\\\\.\\pipe\\agent-ide-host-test-${process.pid}`
+  : path.join(os.tmpdir(), `agent-ide-host-test-${process.pid}.sock`);
 
 beforeAll(() => {
   spawnSync(process.execPath, [path.join(ROOT, 'build.mjs')], { cwd: ROOT });
@@ -77,5 +79,21 @@ describe('session host', () => {
     await until(() => !c2.connected);
     const c4 = new HostClient();
     expect(await c4.connect(500)).toBe(false);
+    if (process.platform !== 'win32') expect(fs.existsSync(pipe)).toBe(false); // shutdown removes its socket file
   }, 40_000);
+
+  it.skipIf(process.platform === 'win32')('starts over a socket file left by a dead host', async () => {
+    // A host killed with SIGKILL leaves its socket file behind.
+    const dead = spawn(process.execPath, ['-e', `require('net').createServer().listen(${JSON.stringify(pipe)}, () => console.log('up'))`]);
+    await new Promise((r) => dead.stdout.once('data', r));
+    dead.kill('SIGKILL');
+    await new Promise((r) => dead.once('exit', r));
+    expect(fs.existsSync(pipe)).toBe(true);
+    const h = installHost(ROOT);
+    startHost(process.execPath, h);
+    const c = new HostClient();
+    expect(await c.connect(8000)).toBe(true);
+    c.shutdown();
+    await until(() => !c.connected);
+  }, 20_000);
 });

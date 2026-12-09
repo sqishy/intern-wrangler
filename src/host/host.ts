@@ -109,7 +109,7 @@ function handle(sock: net.Socket, m: ClientMsg): void {
     case 'shutdown':
       log(`shutdown asked; ending ${list().filter((x) => x.alive).length} live sessions`);
       for (const x of tabs.values()) if (x.info.alive) { try { x.proc.kill(); } catch { /* */ } }
-      setTimeout(() => process.exit(0), 500);
+      setTimeout(() => quit(0), 500);
       return;
   }
 }
@@ -132,11 +132,30 @@ const server = net.createServer((sock) => {
   sock.on('error', () => { clients.delete(sock); });
 });
 
+// A Unix socket file outlives its process; unlink it on the way out so the next host can listen.
+let listening = false;
+function quit(code: number): never {
+  if (listening && process.platform !== 'win32') {
+    try { fs.unlinkSync(pipePath()); } catch (e) { log(`unlink ${pipePath()}: ${e}`); }
+  }
+  process.exit(code);
+}
+
 server.on('error', (e: NodeJS.ErrnoException) => {
-  if (e.code === 'EADDRINUSE') { log('another host is running; exiting'); process.exit(0); }
-  log(`server error: ${e}`);
-  process.exit(1);
+  if (e.code !== 'EADDRINUSE') { log(`server error: ${e}`); process.exit(1); }
+  if (process.platform === 'win32') { log('another host is running; exiting'); process.exit(0); }
+  // On macOS/Linux the file may be left by a host that crashed or was killed: probe it before giving up.
+  const probe = net.connect(pipePath());
+  probe.once('connect', () => { probe.destroy(); log('another host is running; exiting'); process.exit(0); });
+  probe.once('error', (pe: NodeJS.ErrnoException) => {
+    if (pe.code !== 'ECONNREFUSED' && pe.code !== 'ENOENT') { log(`probe ${pipePath()}: ${pe}`); process.exit(1); }
+    log(`removing stale socket ${pipePath()}`);
+    try { fs.unlinkSync(pipePath()); } catch (ue) { log(`unlink ${pipePath()}: ${ue}`); process.exit(1); }
+    server.listen(pipePath());
+  });
 });
+
+server.on('listening', () => { listening = true; });
 
 server.listen(pipePath(), () => {
   log(`listening on ${pipePath()} (protocol ${PROTOCOL})`);
@@ -147,7 +166,7 @@ server.listen(pipePath(), () => {
 setInterval(() => {
   const live = [...tabs.values()].some((t) => t.info.alive);
   if (live || clients.size) { idleSince = Date.now(); return; }
-  if (Date.now() - idleSince > IDLE_EXIT_MS) { log('idle: no sessions and no clients; exiting'); process.exit(0); }
+  if (Date.now() - idleSince > IDLE_EXIT_MS) { log('idle: no sessions and no clients; exiting'); quit(0); }
 }, 30_000).unref();
 
 process.on('uncaughtException', (e) => log(`uncaught: ${e?.stack ?? e}`));

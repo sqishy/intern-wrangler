@@ -676,3 +676,9 @@ time, with a fair line and priority; to keep reviews from flooding him and token
 
 - **macOS: `flashFrame(true)` bounces the dock icon.** Electron maps it to `requestUserAttention`. He wanted Slack's
   behaviour instead (2026-12-08), so on darwin `setAttention` in `src/main/main.ts` sets a `•` dock badge and clears it on focus.
+
+- **macOS: a dead host's socket file blocks every new host.** A Windows named pipe goes away with its process; a Unix socket
+  file does not. The idle host exited on 2026-12-08 and left `$TMPDIR/agent-ide-host-<user>.sock`; each new host then got
+  `EADDRINUSE`, logged "another host is running" and quit, and the app hung on a blank window ("the session host did not
+  start"). Now the host unlinks its socket when it quits, and on `EADDRINUSE` it probes the file: no answer means stale, so it
+  unlinks it and listens again.
