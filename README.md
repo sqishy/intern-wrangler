@@ -28,8 +28,8 @@ session's scrollback when it reconnects.
   (`npm run build`, or restart the app, which rebuilds).
 - **Session host changes (rare):** the app notices that the running host is older than its own and shows "Session host update
   waiting for N sessions to go idle". It waits until no hosted session is mid-turn, at a permission prompt, running background
-  tasks or running subagents, then replaces the host and resumes every session in it (`claude --resume`). "Update now" forces it
-  and ends the busy ones. Installed host versions live in `%LOCALAPPDATA%/agent-ide/host/v-<version>/` (a copy of the host and
+  tasks or running subagents, then replaces the host and resumes every session in it (`claude --resume`). It is never forced:
+  there is no "Update now" (his ruling, 2026-12-09). Installed host versions live in `%LOCALAPPDATA%/agent-ide/host/v-<version>/` (a copy of the host and
   node-pty), so pulling or rebuilding the repo never touches the files of the host that is running.
 - **Host crash or reboot:** the sessions ended with it; the app offers to resume the tabs that were open.
 
