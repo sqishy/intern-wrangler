@@ -691,3 +691,7 @@ time, with a fair line and priority; to keep reviews from flooding him and token
   making `.top` the drag strip (buttons no-drag, 86 px left for the traffic lights).
 - Dev runs (`--dev-control`) used a Windows pipe name on every platform; on macOS it became a relative file name that the
   host and the app resolved in different folders, so "the session host did not start". Now `$TMPDIR/agent-ide-host-dev.sock`.
+- **macOS: every old session counted as running.** Both pid sources were PowerShell-only: the hook records no `claude_pid`
+  and `PidChecker` listed no claude processes, so sessions without a SessionEnd stayed `liveness: 'unknown'` (= running)
+  and "Show ended sessions" had nothing to hide ("13 running" with 2 claude processes). `PidChecker` now uses
+  `ps -axww -o pid=,lstart=,args=` (LC_ALL=C) off Windows. The hook still records no pid on macOS (global file; not changed).
