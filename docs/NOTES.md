@@ -682,3 +682,12 @@ time, with a fair line and priority; to keep reviews from flooding him and token
   `EADDRINUSE`, logged "another host is running" and quit, and the app hung on a blank window ("the session host did not
   start"). Now the host unlinks its socket when it quits, and on `EADDRINUSE` it probes the file: no answer means stale, so it
   unlinks it and listens again.
+
+- **macOS: maximize after a drag to another display filled the first display.** With the native title bar, macOS moves the
+  window itself and Electron 45 (45.3.2 and 45.6 both) never sees the new frame: `getBounds()` stayed on the laptop screen
+  while the cursor was at x=2380 on the second display, so the zoom (double-click or drag to the top) filled the laptop
+  screen. Slack, Firefox and IntelliJ were fine. With `titleBarStyle: 'hidden'` Electron does the drag itself and the frame
+  follows (checked with test windows, 2026-12-09). So on darwin the window hides its title bar and `main.ts` injects CSS
+  making `.top` the drag strip (buttons no-drag, 86 px left for the traffic lights).
+- Dev runs (`--dev-control`) used a Windows pipe name on every platform; on macOS it became a relative file name that the
+  host and the app resolved in different folders, so "the session host did not start". Now `$TMPDIR/agent-ide-host-dev.sock`.

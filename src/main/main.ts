@@ -173,14 +173,23 @@ function writeShortcut(force: boolean): string | null {
   }
 }
 
+// macOS: Electron loses track of a window dragged by the native title bar onto another display, so a later zoom fills the
+// first display. With a hidden title bar Electron does the drag itself; the app's top bar becomes the drag strip.
+const MAC_TITLEBAR_CSS = `
+  #app > .top { -webkit-app-region: drag; padding-left: 86px; }
+  .top button, .top input, .top select, .top a, .top .summary > * { -webkit-app-region: no-drag; }`;
+
 function createWindow(): void {
+  const mac = process.platform === 'darwin';
   win = new BrowserWindow({
+    ...(mac ? { titleBarStyle: 'hidden' as const, trafficLightPosition: { x: 16, y: 18 } } : {}),
     width: 1600, height: 960, backgroundColor: '#141517', title: 'Intern Wrangler', show: !flag('hidden'), icon: path.join(ROOT, 'assets', 'icon.ico'),
     // --hidden: test runs paint off screen (capturePage still works) instead of popping a window over his work.
     paintWhenInitiallyHidden: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: !flag('hidden') },
   });
   win.setMenuBarVisibility(false);
+  if (mac) win.webContents.on('dom-ready', () => { void win?.webContents.insertCSS(MAC_TITLEBAR_CSS); });
   // Pinning the running window: without these Windows pins bare electron.exe (no repo argument), which opens Electron's default app.
   if (process.platform === 'win32') {
     win.setAppDetails({
@@ -235,7 +244,7 @@ function setAttention(on: boolean): void {
 if (flag('dev-control')) {
   app.setPath('userData', path.join(SCRATCH, 'userdata-dev'));
   // ...and their own session host, so a test never shows up in (or stops) the host his copy uses.
-  process.env.AGENT_IDE_HOST_PIPE ||= '\\\\.\\pipe\\agent-ide-host-dev';
+  process.env.AGENT_IDE_HOST_PIPE ||= process.platform === 'win32' ? '\\\\.\\pipe\\agent-ide-host-dev' : path.join(os.tmpdir(), 'agent-ide-host-dev.sock');
   process.env.AGENT_IDE_HOST_HOME ||= path.join(SCRATCH, 'host-dev');
   // Its sessions (and postman runs) carry this into their hooks, so his app hides them.
   process.env.AGENT_IDE_TEST = '1';
