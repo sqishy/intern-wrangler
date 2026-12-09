@@ -55,5 +55,4 @@ contextBridge.exposeInMainWorld('ide', {
   onHostTabs: on('host:tabs'),
   onHostRestarted: on('host:restarted'),
   onHostUpdate: on('host:update'),
-  updateHostNow: () => ipcRenderer.invoke('host:updateNow'),
 });

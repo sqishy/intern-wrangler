@@ -32,7 +32,6 @@ interface IdeApi extends LinkApi, ViewerApi {
   onHostTabs(cb: (tabs: HostedTab[]) => void): () => void;
   onHostRestarted(cb: (lost: { sessionId: string; cwd: string }[]) => void): () => void;
   onHostUpdate(cb: (u: { waitingFor: string[]; live: number } | null) => void): () => void;
-  updateHostNow(): Promise<boolean>;
   spawn(o: { cwd?: string; resume?: string; cols?: number; rows?: number; extraArgs?: string[] }): Promise<HostedTab>;
   write(id: string, data: string): void;
   send(id: string, text: string): Promise<boolean>;
@@ -1844,12 +1843,10 @@ async function offerPreviousTabs(list?: { sessionId: string; cwd: string }[], wh
 function renderHostUpdate(u: { waitingFor: string[]; live: number } | null): void {
   const b = $('host-banner');
   if (!u) { b.hidden = true; return; }
-  const now = h('button', { type: 'button' }, u.waitingFor.length ? `Update now (ends ${u.waitingFor.length} busy)` : 'Update now');
-  now.onclick = async () => { await ide.updateHostNow(); now.textContent = 'Updating...'; };
   const msg = u.waitingFor.length
     ? `Session host update waiting for ${u.waitingFor.length} session${u.waitingFor.length === 1 ? '' : 's'} to go idle: ${u.waitingFor.join(', ')}. Idle sessions are resumed after it.`
     : `Session host update: applying now (all ${u.live} sessions idle).`;
-  b.replaceChildren(h('span', {}, msg), now);
+  b.replaceChildren(h('span', {}, msg)); // no 'Update now' button: never forced (his ruling 2026-12-09)
   b.hidden = false;
 }
 

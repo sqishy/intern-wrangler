@@ -458,9 +458,9 @@ app.whenReady().then(async () => {
   if (port && win) startDevControl(Number(port), { win, ptys, cpu, shotsDir: path.join(SCRATCH, 'shots') });
 
   // Updating the session host ends its sessions, so it waits until every hosted session is idle: not mid-turn, no background
-  // shells or agents, no subagent writing (or until the user forces it).
-  const hostUpdate = { forced: false, applying: false };
-  ipcMain.handle('host:updateNow', () => { hostUpdate.forced = true; return true; });
+  // shells or agents, no subagent writing. Never forced: he ruled the force button out (2026-12-09, "never do that button. ever."),
+  // after it ended every session, busy ones included.
+  const hostUpdate = { applying: false };
   setInterval(async () => {
     if (!ptys.runningVersion || ptys.runningVersion === ptys.wantedVersion || hostUpdate.applying) { win?.webContents.send('host:update', null); return; }
     const live = ptys.list().filter((t) => t.alive);
@@ -469,15 +469,14 @@ app.whenReady().then(async () => {
       return !s || s.midTurn || s.backgroundTasks > 0 || subagentsActive(s.file);
     }).map((t) => lastSnapshot?.sessions.find((x) => x.sessionId === t.sessionId)?.title ?? t.sessionId.slice(0, 8));
     win?.webContents.send('host:update', { waitingFor: busy, live: live.length });
-    if (busy.length && !hostUpdate.forced) return;
+    if (busy.length) return;
     hostUpdate.applying = true;
-    logToUi(busy.length ? `Session host updated by force (${busy.length} busy sessions ended).` : 'Session host updated: all sessions were idle; resuming them.');
+    logToUi('Session host updated: all sessions were idle; resuming them.');
     try {
       const resumed = await ptys.updateHost();
       for (const r of resumed) await ptys.spawn({ resume: r.sessionId, cwd: r.cwd });
     } catch (e) { logToUi(`Session host update failed: ${e}`); }
     hostUpdate.applying = false;
-    hostUpdate.forced = false;
   }, 5000);
 
   // The app closing leaves the sessions running in the host.
