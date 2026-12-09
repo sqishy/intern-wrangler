@@ -10,8 +10,8 @@ beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-ide-fleet
 afterEach(() => { w?.stop(); w = null; fs.rmSync(root, { recursive: true, force: true }); });
 
 const now = () => new Date().toISOString();
-const userLine = (t: string) => JSON.stringify({ parentUuid: null, isSidechain: false, type: 'user', message: { role: 'user', content: t }, timestamp: now(), cwd: 'C:\\x\\demo' });
-const endLine = (t: string) => JSON.stringify({ parentUuid: 'p', isSidechain: false, type: 'assistant', message: { role: 'assistant', model: 'm', content: [{ type: 'text', text: t }], stop_reason: 'end_turn' }, timestamp: now(), cwd: 'C:\\x\\demo' });
+const userLine = (t: string) => JSON.stringify({ parentUuid: null, isSidechain: false, type: 'user', message: { role: 'user', content: t }, timestamp: now(), cwd: 'C:/x/demo' });
+const endLine = (t: string) => JSON.stringify({ parentUuid: 'p', isSidechain: false, type: 'assistant', message: { role: 'assistant', model: 'm', content: [{ type: 'text', text: t }], stop_reason: 'end_turn' }, timestamp: now(), cwd: 'C:/x/demo' });
 
 function nextSnapshot(watcher: FleetWatcher, pred: (s: Snapshot) => boolean, ms = 4000): Promise<Snapshot> {
   return new Promise((resolve, reject) => {

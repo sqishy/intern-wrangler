@@ -4,6 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+const PY = process.platform === 'win32' ? 'python' : 'python3';
 const TAP = path.resolve(__dirname, '..', 'hooks', 'statusline_tap.py');
 let dir: string;
 let downstream: string;
@@ -22,12 +23,12 @@ const PAYLOAD = JSON.stringify({
   rate_limits: { seven_day: { used_percentage: 80, resets_at: 1796497200 } },
 });
 const run = (args: string[], env: Record<string, string> = {}) =>
-  spawnSync('python', [TAP, ...args], { input: PAYLOAD, env: { ...process.env, AGENT_IDE_FLEET_DIR: path.join(dir, 'fleet'), ...env } });
+  spawnSync(PY, [TAP, ...args], { input: PAYLOAD, env: { ...process.env, AGENT_IDE_FLEET_DIR: path.join(dir, 'fleet'), ...env } });
 
 describe('statusline_tap.py', () => {
   it('prints exactly what the real status line prints and saves a snapshot', () => {
-    const direct = spawnSync('python', [downstream], { input: PAYLOAD });
-    const r = run(['python', downstream]);
+    const direct = spawnSync(PY, [downstream], { input: PAYLOAD });
+    const r = run([PY, downstream]);
     expect(r.status).toBe(0);
     expect(r.stdout.toString('utf8')).toBe(direct.stdout.toString('utf8'));
     expect(r.stdout.toString('utf8')).toContain('22%');
@@ -42,7 +43,7 @@ describe('statusline_tap.py', () => {
   it('keeps the status line working when the snapshot cannot be written', () => {
     const blocker = path.join(dir, 'not-a-folder');
     fs.writeFileSync(blocker, 'x');
-    const r = run(['python', downstream], { AGENT_IDE_FLEET_DIR: blocker });
+    const r = run([PY, downstream], { AGENT_IDE_FLEET_DIR: blocker });
     expect(r.status).toBe(0);
     expect(r.stdout.toString('utf8')).toContain('22%');
   });
