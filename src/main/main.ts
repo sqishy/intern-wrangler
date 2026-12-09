@@ -61,7 +61,8 @@ function writeHookSettings(): string {
     permissions: { allow: ['mcp__fleet'] },
   };
   if (!globalHooks) settings.hooks = { SessionStart: entry, UserPromptSubmit: entry, Notification: entry, Stop: entry, SessionEnd: entry };
-  if (!globalTap) settings.statusLine = { type: 'command', command: `python "${tap}"${userLine ? ' ' + userLine : ''}` };
+  const python = process.platform === 'win32' ? 'python' : 'python3';
+  if (!globalTap) settings.statusLine = { type: 'command', command: `${python} "${tap}"${userLine ? ' ' + userLine : ''}` };
   console.log(`[settings] per-tab hooks: ${globalHooks ? 'no (global)' : 'yes'}; per-tab status-line tap: ${globalTap ? 'no (global)' : 'yes'}`);
   const file = path.join(app.getPath('userData'), 'fleet-hooks.settings.json');
   fs.mkdirSync(path.dirname(file), { recursive: true });

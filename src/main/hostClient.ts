@@ -33,6 +33,11 @@ export function installHost(root: string): InstalledHost {
     }
     fs.writeFileSync(path.join(dir, '.complete'), new Date().toISOString());
   }
+  // node-pty 1.1.0's darwin prebuilds ship spawn-helper without the execute bit; without it every spawn fails (posix_spawnp).
+  if (process.platform !== 'win32') {
+    const helper = path.join(dir, 'node_modules', 'node-pty', 'prebuilds', `${process.platform}-${process.arch}`, 'spawn-helper');
+    try { if (fs.existsSync(helper)) fs.chmodSync(helper, 0o755); } catch (e) { console.warn(`[host] chmod ${helper}: ${e}`); }
+  }
   return { version, dir, script };
 }
 
