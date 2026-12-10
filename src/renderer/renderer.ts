@@ -530,7 +530,9 @@ function statusGroups(rows: Row[], rowFor: (r: Row) => HTMLElement): HTMLElement
 function editTags(sessionId: string, name: string, x: number, y: number): void {
   document.querySelector('.tag-editor')?.remove();
   const cur = snap.sessions.find((s) => s.sessionId === sessionId)?.tags ?? [];
+  // mc_listener is always offered: the session carrying it gets his in-game playtest notes (src/main/fbRelay.ts).
   const known = allTags(rows());
+  if (!known.some((t) => tagKey(t) === tagKey('mc_listener'))) known.push('mc_listener');
   const input = h('input', { type: 'text', class: 'rename-input', spellcheck: 'false', list: 'tag-suggestions',
     'aria-label': `Tags for ${name}, separated by commas: Enter saves, Esc cancels` }) as HTMLInputElement;
   input.value = cur.join(', ');

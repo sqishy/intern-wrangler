@@ -721,3 +721,21 @@ it as the default until we've done a couple trial runs" (agent rule 12).
   the child is working or waits on the user (a permission prompt is never answered by another session); at most 3 live children per
   session and 6 across the fleet; spawned sessions are tagged "spawned" and named.
 - The renderer needs no change: it attaches every new host tab it is told about (onHostTabs).
+
+## Playtest relay: /fb notes to the session tagged mc_listener (2026-12-09)
+
+His words: "Is there a way to hook fb up so it messages an agent directly and I can somehow register which agent I want that to be?",
+then "Build it lets make it a special tag. mc_listener". `src/main/fbRelay.ts`, ticked every 5 s from main.ts (not in --dev-control
+runs: they share his fleet folder and would send his notes twice).
+- Polls nothing unless a running session with an address carries the tag (case ignored). Then GET /status (world name) and
+  GET /notes?since=<last>&unseen=1 on the dauit-playtest mod (127.0.0.1:25599; ECONNREFUSED = game closed, nothing happens).
+- Mark per world in `<fleet>/fb_relay.json` `{worlds: {<world>: {last}}}`. First sight of a world: last = its newest id (old notes
+  are not flooded in). Notes another session already marked seen are skipped.
+- A note waits for `shot_exists` up to 15 s, in order (a later note never overtakes one still waiting).
+- Sends all ready notes in one postman message (SendMessage, so busy sessions queue it), then POST /notes/<id>/seen for each.
+  Failure (not reachable): nothing marked, retry after 60 s. `PostResult.sent` (new): the postman made the SendMessage even if
+  the text came out changed; the relay counts that as delivered so it never sends a second copy.
+- Several tagged sessions: the most recently active (snapshot lastActivity) gets it; the message names the count.
+- Paths stay forward-slashed (the mod writes them that way; Haiku drops backslashes).
+- Tests: `test/fbRelay.test.ts` (fake mod, fake postman, and modApi against a local http server).
+

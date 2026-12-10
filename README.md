@@ -33,6 +33,20 @@ session's scrollback when it reconnects.
   node-pty), so pulling or rebuilding the repo never touches the files of the host that is running.
 - **Host crash or reboot:** the sessions ended with it; the app offers to resume the tabs that were open.
 
+## Minecraft playtest notes to a session (tag `mc_listener`)
+
+Tag a session `mc_listener` (right-click its row > tags; the tag box always offers it) and every note you take in Minecraft with the
+dauit-playtest mod (`/fb <text>` or the N key) is sent to that session as a message headed `[Minecraft playtest note from the game]`:
+the text, time, world and position, facing, what you looked at and the screenshot's full path. The note is then marked seen in the mod.
+
+- A busy session gets it the way other messages arrive: in its inbox, taken in when its turn ends. Nothing is dropped.
+- No running session with the tag (or the game closed): nothing is sent or marked; the notes stay unseen in the world's log.
+  Tag a session later and only notes taken after that point are sent (the app starts after the newest note of a world the first
+  time it sees it; after that it carries on from the last one it sent, per world).
+- Several sessions with the tag: the most recently active one gets it, and the message says so.
+- Notes go out about 5 to 30 s after you take them (the app waits up to 15 s for the screenshot, then the postman's send).
+- Code: `src/main/fbRelay.ts` (state: `~/.claude/fleet/fb_relay.json`). Not run in `--dev-control` test runs.
+
 ## Develop
 
 ```

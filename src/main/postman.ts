@@ -12,7 +12,8 @@ import { childEnv, findOnPath } from './ptyHost';
 
 export const POSTMAN_NAME = 'agent-ide-postman';
 
-export interface PostResult { ok: boolean; detail: string }
+/** `sent`: a SendMessage to the right address was made (true even when the text came out changed), so a caller can avoid sending twice. */
+export interface PostResult { ok: boolean; detail: string; sent?: boolean }
 
 /**
  * The env for the app's own `claude -p` helpers (postman, auto-name): billed to his subscription. With ANTHROPIC_API_KEY in the env a
@@ -75,9 +76,9 @@ export function post(userData: string, to: string, text: string, timeoutMs = 120
       const sent = sentText(sessionId);
       if (!sent) return resolve({ ok: false, detail: `the postman sent nothing (exit ${code}): ${out.trim().slice(0, 300)}` });
       if (sent.to !== to) return resolve({ ok: false, detail: `the postman addressed ${sent.to} instead of ${to}` });
-      if (sent.message.trim() !== text.trim()) return resolve({ ok: false, detail: 'the postman changed the text; check the Messages tab' });
       const failed = /not reachable|No agent named|"success"\s*:\s*false/i.test(out);
-      resolve({ ok: !failed, detail: out.trim().slice(0, 300) });
+      if (sent.message.trim() !== text.trim()) return resolve({ ok: false, sent: !failed, detail: 'the postman changed the text; check the Messages tab' });
+      resolve({ ok: !failed, sent: !failed, detail: out.trim().slice(0, 300) });
     });
     child.stdin.end(prompt);
   });

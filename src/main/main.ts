@@ -6,6 +6,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { fromGitBash } from '../core/links';
 import { post } from './postman';
+import { FbRelay, modApi } from './fbRelay';
 import { checkRounds, compileRound, startRound } from './statusReport';
 import { frequentFolders } from './frequentFolders';
 import { markStutter } from './stutterMark';
@@ -452,6 +453,22 @@ app.whenReady().then(async () => {
     log: logToUi,
   };
   setInterval(() => { void processRequests(apiDeps); }, 1_000);
+  // The playtest relay (src/main/fbRelay.ts): his in-game /fb notes go to the session tagged mc_listener. Never from a test run (it
+  // shares his fleet folder and would send his notes twice).
+  if (!flag('dev-control')) {
+    const relay = new FbRelay({
+      fleetDir: fleetDir(),
+      sessions: () => {
+        const hosted = new Set(ptys.list().filter((t) => t.alive).map((t) => t.sessionId));
+        return (lastSnapshot?.sessions ?? []).map((s) => ({ sessionId: s.sessionId, address: s.address, title: s.title ?? s.project, status: s.status,
+          running: isRunning(s, hosted.has(s.sessionId) ? true : null), tags: s.tags, lastActivity: s.lastActivity }));
+      },
+      api: modApi(),
+      post: (to, text) => post(app.getPath('userData'), to, text),
+      log: logToUi,
+    });
+    setInterval(() => { void relay.tick(); }, 5_000);
+  }
   pruneTickets(fleetDir(), 7 * 24 * 3600_000);
   ipcMain.handle('app:defaults', () => ({ cwd: DEFAULT_CWD, renderer: termRenderer }));
 
