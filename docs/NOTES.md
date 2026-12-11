@@ -739,3 +739,12 @@ runs: they share his fleet folder and would send his notes twice).
 - Paths stay forward-slashed (the mod writes them that way; Haiku drops backslashes).
 - Tests: `test/fbRelay.test.ts` (fake mod, fake postman, and modApi against a local http server).
 
+
+## Fleet `tag` tool: sessions tag themselves (2026-12-11)
+
+Asked by the manager session so an agent can take `mc_listener` without hand-writing `<fleet>/tags/<id>.json`. `src/fleet/mcp.ts` tool
+`tag {add?: string[], remove?: string[]}` acts on the calling session only (id from `--session`, as `rename`); other tags are kept,
+removal and duplicates ignore case, `cleanTags` limits apply (32 chars, 12 tags); no params returns the current tags. It uses
+`listTags`/`setTags` in store.ts. No watcher change needed: fleetWatcher already watches `tags/*.json` recursively, so the app
+picks the change up on its own. Live only for sessions whose MCP server starts after the app's `out/` is rebuilt (`npm run build`);
+running sessions keep the old tool list until restarted. Test: `test/fleet.test.ts` "tag tool".

@@ -1,6 +1,6 @@
 // The fleet MCP server: one per session, over stdio (newline-delimited JSON-RPC 2.0).
 // Started by Claude Code from the --mcp-config the app writes for each hosted tab:  node out/fleet/mcp.js --session <id>
-// Tools: ask, close, rename, who, wait_for, done_waiting, lock, unlock, report, build_request, build_done, build_cancel, builders, and the
+// Tools: ask, close, rename, tag, who, wait_for, done_waiting, lock, unlock, report, build_request, build_done, build_cancel, builders, and the
 // session API (beta): session_spawn, session_prompt, session_read, session_end. Rules for agents: docs/agent-rules.md.
 import * as path from 'node:path';
 import * as readline from 'node:readline';
@@ -9,7 +9,7 @@ import { currentSession } from '../core/clears';
 import { readSuccessors } from '../core/clearsFile';
 import { cancelBuild, finishBuild, lineOrder, readBuilders, requestBuild, reviewCount, runningCount, pausedBy, setLimits, tickBuilders, type BuildersFile } from './builders';
 import {
-  cleanName, clearWait, closeTickets, createTicket, fleetDir, hasTag, lock, setName, readRoster, roundFor, setWait, unlock, writeReply,
+  cleanName, clearWait, closeTickets, createTicket, fleetDir, hasTag, listTags, lock, setName, setTags, readRoster, roundFor, setWait, unlock, writeReply,
   type ReportLink, type TicketKind,
 } from './store';
 import { awaitResult, lastMessages, submitRequest, transcriptOf, MAX_PER_PARENT, type SessionOp } from './sessions';
@@ -43,6 +43,17 @@ export const TOOLS = [
     name: 'rename',
     description: 'Give yourself a short name (2-4 words) that says what you work on, e.g. "Solcruz rails". It is shown in his app and becomes your messaging address (the app applies it with /rename when you are next idle). Call it when your task becomes clear, and again when it changes.',
     inputSchema: { type: 'object', properties: { name: { type: 'string', description: 'The new name, 2-4 words' } }, required: ['name'] },
+  },
+  {
+    name: 'tag',
+    description: 'Add or remove tags on YOURSELF (never on another session), e.g. add ["mc_listener"] so the user\'s in-game Minecraft /fb notes are relayed to you. Your other tags are kept; with neither `add` nor `remove` it just returns your current tags. Tags are case-insensitive, at most 32 characters each and 12 in all. Special tags such as mc_listener decide where things go, so only take one when the user asked you to: it is the user who decides which session holds it.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        add: { type: 'array', items: { type: 'string' }, description: 'Tags to add, e.g. ["mc_listener"]' },
+        remove: { type: 'array', items: { type: 'string' }, description: 'Tags to remove (case ignored)' },
+      },
+    },
   },
   {
     name: 'who',
@@ -211,6 +222,16 @@ export function callTool(name: string, a: Record<string, unknown>, session = SES
       const reg = readClaudeSessions().get(session);
       setName(dir, session, name, reg?.nameSource === 'user' ? reg.name : null);
       return text(`Named "${name}". The app shows it now and makes it your messaging address with /rename when you are next idle.`);
+    }
+    case 'tag': {
+      const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+      const add = strs(a.add), remove = strs(a.remove).map((x) => x.trim().toLowerCase());
+      let tags = listTags(dir).find((t) => t.session_id === session)?.tags ?? [];
+      if (add.length || remove.length) {
+        tags = setTags(dir, session, [...tags.filter((t) => !remove.includes(t.toLowerCase())), ...add.filter((t) => !remove.includes(t.trim().toLowerCase()))]);
+      }
+      const now = tags.length ? `Your tags: ${tags.join(', ')}.` : 'You have no tags.';
+      return text(add.length || remove.length ? `${now} The app shows the change within a moment.` : now);
     }
     case 'who': {
       const r = readRoster(dir);

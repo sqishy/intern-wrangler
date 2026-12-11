@@ -35,7 +35,7 @@ session's scrollback when it reconnects.
 
 ## Minecraft playtest notes to a session (tag `mc_listener`)
 
-Tag a session `mc_listener` (right-click its row > tags; the tag box always offers it) and every note you take in Minecraft with the
+Tag a session `mc_listener` (right-click its row > tags; the tag box always offers it; or the session calls the fleet `tag` tool on itself, `add: ["mc_listener"]`, when you ask it to) and every note you take in Minecraft with the
 dauit-playtest mod (`/fb <text>` or the N key) is sent to that session as a message headed `[Minecraft playtest note from the game]`:
 the text, time, world and position, facing, what you looked at and the screenshot's full path. The note is then marked seen in the mod.
 

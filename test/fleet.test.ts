@@ -120,9 +120,25 @@ describe('tickets', () => {
   });
 });
 
+describe('tag tool', () => {
+  it('adds, removes and lists the calling session\'s own tags only', async () => {
+    const { listTags } = await import('../src/fleet/store');
+    expect(callTool('tag', {}, 'T1', dir).content[0].text).toBe('You have no tags.');
+    expect(callTool('tag', { add: ['mc_listener', ' Builder '] }, 'T1', dir).content[0].text).toMatch(/^Your tags: mc_listener, Builder\./);
+    callTool('tag', { add: ['x'] }, 'T2', dir);
+    callTool('tag', { add: ['MC_LISTENER'] }, 'T1', dir); // duplicate ignoring case
+    expect(listTags(dir).find((t) => t.session_id === 'T1')?.tags).toEqual(['mc_listener', 'Builder']);
+    expect(callTool('tag', { remove: ['MC_listener'] }, 'T1', dir).content[0].text).toMatch(/^Your tags: Builder\./);
+    expect(callTool('tag', {}, 'T1', dir).content[0].text).toBe('Your tags: Builder.');
+    expect(listTags(dir).find((t) => t.session_id === 'T2')?.tags).toEqual(['x']);
+    expect(callTool('tag', { remove: ['builder'] }, 'T1', dir).content[0].text).toMatch(/^You have no tags/);
+    expect(listTags(dir).find((t) => t.session_id === 'T1')).toBeUndefined();
+  });
+});
+
 describe('MCP tools', () => {
   it('lists the six tools', () => {
-    expect(TOOLS.map((t) => t.name)).toEqual(['ask', 'close', 'rename', 'who', 'wait_for', 'done_waiting', 'lock', 'unlock', 'report', 'build_request', 'build_done', 'build_cancel', 'builders',
+    expect(TOOLS.map((t) => t.name)).toEqual(['ask', 'close', 'rename', 'tag', 'who', 'wait_for', 'done_waiting', 'lock', 'unlock', 'report', 'build_request', 'build_done', 'build_cancel', 'builders',
       'session_spawn', 'session_prompt', 'session_read', 'session_end']);
   });
   it('lock answers granted, or a place in line with the await command', () => {
@@ -157,7 +173,7 @@ describe('the built server and CLI', () => {
     const replies = r.stdout.trim().split('\n').map((l) => JSON.parse(l));
     expect(replies.map((x) => x.id)).toEqual([1, 2, 3, 4]);
     expect(replies[0].result.protocolVersion).toBe('2025-06-18');
-    expect(replies[1].result.tools).toHaveLength(17);
+    expect(replies[1].result.tools).toHaveLength(18);
     expect(replies[2].result.content[0].text).toMatch(/^Granted/);
     expect(replies[3].error.code).toBe(-32601);
     expect(readLock(dir, 'server')!.holder).toBe('S1');
