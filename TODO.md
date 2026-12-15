@@ -38,6 +38,12 @@ Open work only, in the format of docs/TODO-FORMAT.md (the Todo tab reads it). Fi
   Built 2026-12-06 with typecheck and tests only (docs/NOTES.md "Builder limit"). After the app is rebuilt and restarted: check the card
   on the Resources tab (limit and review backlog steppers, Free / To front / Remove / Open page / Reviewed), and one live queue hand-over.
 
+- [ ] Park a builder that waits on a lock
+  Owner 2026-12-15 (pick "a. Both", from the Dauit manager): an agent that only waits on a resource (a fleet lock such as "world-133" or a
+  kitbash file) should not hold a builder slot. A fleet call (e.g. `build_park <job> <lock>`) gives the slot back and puts the job in the
+  lock's line; when the lock is granted the job takes a slot back ahead of the builder line. Also their word: the builder role is for
+  token-heavy work; light jobs such as stamps take no slot.
+
 ## Session API (beta)
 
 - [ ] Trial runs of the session API, then decide whether it may become a default [waits: user]
