@@ -160,6 +160,13 @@ The hosted `--settings` file allows `mcp__fleet` so the tools never prompt.
 - `locks/<resource>.json`: `{resource, holder, since, doing, queue: [{session_id, since, wants}]}`. Changed only under the mutex
   `locks/.<resource>.mutex` (exclusive create; older than 10 s = left by a crash). Unlock hands the resource to the next in line at once.
   Checked: six processes racing for one lock end with one holder and five in line, no duplicates.
+- `awake.json`: `{holders: [{session_id, since, why}], saved: {standby_ac, standby_dc, hibernate_ac, hibernate_dc} | null, saved_at}`
+  (src/fleet/awake.ts, his ask 2026-12-16). `keep_awake` / `allow_sleep` (and `cli.js keep-awake|allow-sleep`) change it under the mutex
+  `locks/._awake.mutex`. The first holder saves the timers (seconds, from `powercfg /q SCHEME_CURRENT SUB_SLEEP STANDBYIDLE|HIBERNATEIDLE`)
+  and sets all four to 0; the last one out writes the saved ones back (`/setacvalueindex`, `/setdcvalueindex`, `/setactive`; no admin
+  needed, checked live). A session seen to end is taken off too. Why timers: a SetThreadExecutionState keep-awake loop did not stop idle
+  sleep on his PC (15 Dec: the PC slept after its 2 h timer while the request was held). The Resources tab's "Keep awake" card lists the
+  holders, with Remove each and "Restore sleep now".
 - `waits/<session id>.json`: `{session_id, since, on: {type: agent, id, why} | {type: resource, id, wants} | {type: job, what}}`.
   `lock` sets a resource wait when queued; the hand-over clears it; `wait_for` / `done_waiting` set and clear agent waits.
 

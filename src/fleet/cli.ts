@@ -12,8 +12,11 @@
 //       the user (4), it looks stalled (5) or it ended (6); 2 if it never showed up, 3 on timeout. With --session the waiter is shown
 //       on the Resources tab as waiting on it meanwhile.
 //   node out/fleet/cli.js builders [--limit n] [--review-backlog n|off] [--per-session n|off]    show or change the builder limit
+//   node out/fleet/cli.js keep-awake --session <id> --why <text> / allow-sleep --session <id> | --all
+//       Join or leave the shared keep-awake list (src/fleet/awake.ts); the last to leave puts his sleep settings back.
 //   node out/fleet/cli.js status                    locks, lines and waits, as JSON
 //   node out/fleet/cli.js unlock <resource> --force  free a resource whose holder is stuck (gives it to the next in line)
+import { describeTimers, keepAwake, readAwake, releaseAwake } from './awake';
 import { readBuilders, setLimits, tickBuilders } from './builders';
 import { clearWait, fleetDir, listLocks, listWaits, lock, readLock, readRoster, resourceKey, setWait, unlock } from './store';
 
@@ -42,6 +45,21 @@ function main(): void {
       setTimeout(tick, 1000);
     };
     tick();
+    return;
+  }
+  if (cmd === 'keep-awake') {
+    const session = opt('session');
+    if (!session) { console.error('fleet keep-awake: --session <id> is required'); process.exit(64); }
+    const r = keepAwake(dir, session, opt('why') ?? 'unspecified');
+    console.log(`Kept awake by ${r.holders} session(s).${r.turnedOff && r.saved ? ` Sleep turned off; saved: ${describeTimers(r.saved)}.` : ''}`);
+    return;
+  }
+  if (cmd === 'allow-sleep') {
+    const all = argv.includes('--all');
+    const session = opt('session');
+    if (!all && !session) { console.error('fleet allow-sleep: --session <id> or --all is required'); process.exit(64); }
+    const r = releaseAwake(dir, all ? null : session!);
+    console.log(r.restored ? `Sleep settings restored: ${describeTimers(r.restored)}.` : r.released ? `Released; ${r.left} session(s) still keep the PC awake.` : 'Not in the keep-awake list.');
     return;
   }
   if (cmd === 'await-build' && what) {
@@ -100,7 +118,7 @@ function main(): void {
     return;
   }
   if (cmd === 'status') {
-    console.log(JSON.stringify({ locks: listLocks(dir), waits: listWaits(dir), builders: readBuilders(dir) }, null, 1));
+    console.log(JSON.stringify({ locks: listLocks(dir), waits: listWaits(dir), builders: readBuilders(dir), awake: readAwake(dir) }, null, 1));
     return;
   }
   if (cmd === 'lock' && what && opt('session')) {

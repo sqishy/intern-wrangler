@@ -43,6 +43,7 @@ interface IdeApi extends LinkApi, ViewerApi {
   previousTabs(): Promise<{ sessionId: string; cwd: string }[]>;
   closeTicket(t: { sessionId: string; key: string; title: string; ticketId?: string }): Promise<boolean>;
   freeResource(resource: string): Promise<{ released: boolean; next: string | null }>;
+  releaseAwake(session: string | null): Promise<{ released: boolean; restored: unknown; left: number } | null>;
   setBuilders(o: { limit?: number; review_limit?: number | null; session_limit?: number | null }): Promise<boolean>;
   cancelBuild(job: string): Promise<boolean>;
   bumpBuild(job: string): Promise<boolean>;
@@ -99,7 +100,7 @@ const KIND_LABEL: Record<string, string> = { decision: 'Decision', permission: '
 // sessionId: the session running in the tab now; spawnId: the one it was started with (they differ after /clear, core/clears.ts).
 interface Tab { id: string; sessionId: string; spawnId: string; cwd: string; started: number; alive: boolean; term: Terminal; fit: FitAddon; pane: HTMLDivElement; renderer: 'webgl' | 'dom'; gl: WebglAddon | null; glFailed: boolean }
 const tabs = new Map<string, Tab>();
-let snap: Snapshot = { at: Date.now(), builders: { limit: 0, review_limit: null, session_limit: null, seq: 0, last_grant: {}, jobs: [], line: [] }, sessions: [], tickets: [], limits: [], chains: [], resources: [], names: [], messages: [], order: null, repos: [], sprint: { file: '', sprint: null, mtime: 0 }, reports: [], successors: {} };
+let snap: Snapshot = { at: Date.now(), awake: { holders: [], saved: null, saved_at: null }, builders: { limit: 0, review_limit: null, session_limit: null, seq: 0, last_grant: {}, jobs: [], line: [] }, sessions: [], tickets: [], limits: [], chains: [], resources: [], names: [], messages: [], order: null, repos: [], sprint: { file: '', sprint: null, mtime: 0 }, reports: [], successors: {} };
 let selected: { kind: 'tab'; id: string } | { kind: 'external'; sessionId: string } | { kind: 'viewer' } | null = null;
 let openTicket: string | null = null; // key of the ticket shown in the question pane (one session can have several)
 /** The key of a session's oldest open ticket, for places that open "that session's question". */
@@ -1817,13 +1818,33 @@ function renderQueue(now: number): void {
       ...(j.page ? [small('Open page', j.page, () => (/^https?:/i.test(j.page!) ? ide.openUrl(j.page!) : ide.openPath(j.page!)))] : []),
       small('Reviewed', 'Take it off the backlog (the question stays in your list until closed)', () => ide.cancelBuild(j.id))))));
 
+  // Keep awake (src/fleet/awake.ts): every session keeping the PC awake; the last to leave puts his sleep settings back.
+  const aw = snap.awake;
+  const timers = (t: NonNullable<typeof aw.saved>) => {
+    const d = (x: number) => (x === 0 ? 'never' : x % 3600 === 0 ? `${x / 3600} h` : `${Math.round(x / 60)} min`);
+    return `sleep after ${d(t.standby_ac)}, hibernate after ${d(t.hibernate_ac)}`;
+  };
+  const awakeCard = h('article', { class: 'res builders' },
+    h('div', { class: 'b-head' }, h('h3', {}, 'Keep awake'),
+      h('span', { class: 'muted' }, aw.holders.length ? `Sleep is off: ${aw.holders.length} session${aw.holders.length === 1 ? '' : 's'} keep${aw.holders.length === 1 ? 's' : ''} the PC awake` : 'Nobody: your sleep settings are in use'),
+      aw.saved ? small('Restore sleep now', 'Take everyone off the list and put your sleep settings back', async () => { await ide.releaseAwake(null); logSent('You restored the sleep settings.'); }) : null),
+    aw.saved ? h('p', { class: 'muted', style: 'font-size:13px;margin:0' }, `Your settings, put back when the last one leaves: ${timers(aw.saved)} (plugged in).`) : null,
+    group('Keeping it awake', 'No session', aw.holders.map((x) => {
+      const s = snap.sessions.find((y) => y.sessionId === x.session_id);
+      return h('div', { class: 'line' }, dot(STATES[s?.status ?? 'other']?.color ?? '#2a9d8f'),
+        h('span', { class: 'mono' }, nameFor(x.session_id, x.session_id.slice(0, 8))), h('span', { style: 'color:#aeb3bb' }, x.why),
+        h('span', { class: 'muted', style: 'margin-left:auto;font-size:12px;white-space:nowrap' }, ago(x.since, now)),
+        small('Remove', 'Take this session off the list (the last one off restores sleep)', async () => { await ide.releaseAwake(x.session_id); logSent(`You took ${nameFor(x.session_id, 'a session')} off the keep-awake list.`); }));
+    })));
+
   q.replaceChildren(sum,
     h('section', { 'aria-label': 'Waiting chains', style: 'display:flex;flex-direction:column;gap:10px' },
       h('div', {}, h('h2', {}, 'Who is waiting on whom'), h('p', { class: 'lead' }, 'Each waiting agent, followed to the end of its line. Blocked lines come first.')),
       ...(chains.length ? chains : [h('div', { class: 'empty-big' }, 'No session is waiting on another session or a resource.')])),
     h('section', { 'aria-label': 'Resources', style: 'display:flex;flex-direction:column;gap:10px' },
-      h('div', {}, h('h2', {}, 'Resources'), h('p', { class: 'lead' }, 'The builder limit, and things only one agent can use at a time: who has it, and who is in line.')),
+      h('div', {}, h('h2', {}, 'Resources'), h('p', { class: 'lead' }, 'The builder limit, who keeps the PC awake, and things only one agent can use at a time: who has it, and who is in line.')),
       buildersCard,
+      awakeCard,
       cards.length ? h('div', { class: 'res-grid' }, ...cards) : h('div', { class: 'empty-big' }, 'No resource has been locked yet.')));
 }
 

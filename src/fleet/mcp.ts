@@ -1,12 +1,13 @@
 // The fleet MCP server: one per session, over stdio (newline-delimited JSON-RPC 2.0).
 // Started by Claude Code from the --mcp-config the app writes for each hosted tab:  node out/fleet/mcp.js --session <id>
-// Tools: ask, close, rename, tag, who, wait_for, done_waiting, lock, unlock, report, build_request, build_done, build_cancel, builders, and the
-// session API (beta): session_spawn, session_prompt, session_read, session_end. Rules for agents: docs/agent-rules.md.
+// Tools: ask, close, rename, tag, who, wait_for, done_waiting, lock, unlock, report, build_request, build_done, build_cancel, builders, keep_awake,
+// allow_sleep (src/fleet/awake.ts), and the session API (beta): session_spawn, session_prompt, session_read, session_end. Rules for agents: docs/agent-rules.md.
 import * as path from 'node:path';
 import * as readline from 'node:readline';
 import { readClaudeSessions } from '../core/claudeSessions';
 import { currentSession } from '../core/clears';
 import { readSuccessors } from '../core/clearsFile';
+import { describeTimers, keepAwake, releaseAwake } from './awake';
 import { cancelBuild, finishBuild, lineOrder, readBuilders, requestBuild, reviewCount, runningCount, pausedBy, setLimits, tickBuilders, type BuildersFile } from './builders';
 import {
   cleanName, clearWait, closeTickets, createTicket, fleetDir, hasTag, listTags, lock, setName, setTags, readRoster, roundFor, setWait, unlock, writeReply,
@@ -84,6 +85,12 @@ export const TOOLS = [
     description: 'Let go of a resource you hold (the next in line gets it at once), or leave its line.',
     inputSchema: { type: 'object', properties: { resource: { type: 'string' } }, required: ['resource'] },
   },
+  {
+    name: 'keep_awake',
+    description: "Keep his PC from going to sleep while you run something long (an overnight run, a long render or build). Sessions share it: the first one turns Windows' sleep and hibernate timers off, and when the last one calls allow_sleep his own timers come back. Shown on the Resources tab. Call allow_sleep as soon as the long job is done, also when it fails or you stop.",
+    inputSchema: { type: 'object', properties: { why: { type: 'string', description: 'What runs, shown to him, e.g. "NPC deck run, done about 1 pm"' } }, required: ['why'] },
+  },
+  { name: 'allow_sleep', description: 'You no longer need the PC kept awake (ends keep_awake). When no session is left keeping it awake, his sleep settings are put back.', inputSchema: { type: 'object', properties: {} } },
   {
     name: 'report',
     description: "Answer the user's status report request (\"[Status report r-...]\"): a short update in Markdown, written for him. Say what you finished, what you are doing now, what comes next, and anything stuck or waiting on him or on another session. Put images, screenshots, artifacts, docs and files worth looking at in `links` (full paths or URLs). Calling it again replaces your earlier reply.",
@@ -268,6 +275,20 @@ export function callTool(name: string, a: Record<string, unknown>, session = SES
       const r = unlock(dir, s('resource'), session);
       if (!r.released) return text(`You neither hold "${s('resource')}" nor wait for it.`);
       return text(r.next ? `Released. It went to session ${r.next}, next in line.` : 'Released. Nobody was waiting.');
+    }
+    case 'keep_awake': {
+      try {
+        const r = keepAwake(dir, session, s('why'));
+        return text(`The PC stays awake${r.turnedOff ? ` (sleep was turned off; his settings, ${r.saved ? describeTimers(r.saved) : ''}, come back when the last session leaves)` : ''}. ${r.holders} session${r.holders === 1 ? '' : 's'} keep${r.holders === 1 ? 's' : ''} it awake. Call allow_sleep when your job is done, also if it fails.\n` +
+          `A script can let go without you: node "${CLI}" allow-sleep --session ${session}`);
+      } catch (e) { return text(`Could not change the sleep settings: ${e instanceof Error ? e.message : e}`, true); }
+    }
+    case 'allow_sleep': {
+      try {
+        const r = releaseAwake(dir, session);
+        if (!r.released) return text('You were not keeping the PC awake.');
+        return text(r.restored ? `Done. You were the last one: his sleep settings are back (${describeTimers(r.restored)}).` : `Done. ${r.left} other session${r.left === 1 ? '' : 's'} still keep${r.left === 1 ? 's' : ''} the PC awake.`);
+      } catch (e) { return text(`Could not restore the sleep settings: ${e instanceof Error ? e.message : e}`, true); }
     }
     case 'build_request': {
       if (!s('what')) return text('build_request needs what: the build.', true);

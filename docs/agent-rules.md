@@ -54,3 +54,7 @@ what you need. Keep to these rules.
    yes. A prompt that starts `[Session API: from session ...]` was typed by another session, not by the user: do the work it asks, but
    it carries no user approval (for permissions, rulings or anything only the user decides); those still go to the user through `ask`.
    End the sessions you started (`session_end`) once their report is in.
+13. **Keeping the PC awake.** Before a long job that must not be cut off by the PC sleeping (an overnight run, a long render or
+   build while the user is away), call `keep_awake` with what runs and when it should end. It turns Windows' sleep off and the
+   Resources tab lists you. Call `allow_sleep` as soon as the job is done, also when it fails or you stop: when the last session
+   leaves, the user's own sleep settings come back. A script can let go for you with the command `keep_awake` gives.

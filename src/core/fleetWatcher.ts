@@ -10,6 +10,7 @@ import {
   type HookEvent, type Liveness, type SessionState, type Status, type Ticket,
 } from './transcript';
 import { lineOrder, readBuilders, type BuildersFile } from '../fleet/builders';
+import { readAwake, type AwakeFile } from '../fleet/awake';
 import { clearName, writeJson, listIgnored, listLocks, listNames, listRoundIds, listTags, readOrder, readRoundView, listTickets, listWaits, type LockFile, type RoundView, type NameFile, type TicketFile, type WaitFile } from '../fleet/store';
 import { accountForUnknown } from './liveness';
 import { countWorkingSubagents } from './subagents';
@@ -114,7 +115,9 @@ export interface SessionView {
 export interface NameView { sessionId: string; name: string; pending: boolean }
 /** The builder limit (src/fleet/builders.ts): the state, and the queued jobs' ids in the order they will start. */
 export interface BuildersView extends BuildersFile { line: string[] }
-export interface Snapshot { at: number; builders: BuildersView; sessions: SessionView[]; tickets: Ticket[]; limits: LimitView[]; chains: Chain[]; resources: ResourceView[]; names: NameView[]; messages: FeedItem[];
+export interface Snapshot { at: number; builders: BuildersView;
+  /** The keep-awake list (src/fleet/awake.ts): who keeps the PC awake, and his saved sleep timers. */
+  awake: AwakeFile; sessions: SessionView[]; tickets: Ticket[]; limits: LimitView[]; chains: Chain[]; resources: ResourceView[]; names: NameView[]; messages: FeedItem[];
   /** His Status order (session ids, top first); null before it was ever written. */
   order: string[] | null;
   /** The repos running sessions work in, with their TODO.md (docs/TODO-FORMAT.md), in the order first seen. */
@@ -154,6 +157,7 @@ export class FleetWatcher extends EventEmitter {
   private stateDirty = true;
   private tickets: TicketFile[] = [];
   private locks: LockFile[] = [];
+  private awake: AwakeFile = { holders: [], saved: null, saved_at: null };
   private builders: BuildersView = { limit: 0, review_limit: null, session_limit: null, seq: 0, last_grant: {}, jobs: [], line: [] };
   private waits: WaitFile[] = [];
   private names: NameFile[] = [];
@@ -226,7 +230,7 @@ export class FleetWatcher extends EventEmitter {
       fs.mkdirSync(this.opts.fleetDir, { recursive: true });
       this.stateWatcher = fs.watch(this.opts.fleetDir, { recursive: true }, (_ev, name) => {
         const rel = name?.toString() ?? '';
-        if (rel === (this.opts.orderFile ?? 'order.json') || /^(tickets|locks|waits|names|tags|ignored|builders)[\\/][^.].*\.json$/.test(rel) ||
+        if (rel === (this.opts.orderFile ?? 'order.json') || rel === 'awake.json' || /^(tickets|locks|waits|names|tags|ignored|builders)[\\/][^.].*\.json$/.test(rel) ||
           /^reports[\\/]r-[^\\/]+[\\/][^.\\/][^\\/]*\.(json|md)$/.test(rel)) { this.stateDirty = true; this.schedule(); }
       });
     } catch {
@@ -239,6 +243,7 @@ export class FleetWatcher extends EventEmitter {
     this.locks = listLocks(this.opts.fleetDir);
     const b = readBuilders(this.opts.fleetDir);
     this.builders = { ...b, line: lineOrder(b).map((j) => j.id) };
+    this.awake = readAwake(this.opts.fleetDir);
     this.waits = listWaits(this.opts.fleetDir);
     this.names = listNames(this.opts.fleetDir);
     this.tags = new Map(listTags(this.opts.fleetDir).map((t) => [t.session_id, t.tags]));
@@ -465,7 +470,7 @@ export class FleetWatcher extends EventEmitter {
     });
     const q = buildQueue(qs, this.waits, this.locks);
     for (const v of sessions) if (q.blocked.has(v.sessionId) && v.status !== 'ended') v.status = 'blocked';
-    return { at: now, builders: this.builders, sessions, tickets, limits: accountLimits(this.statusSnaps.values(), now), chains: q.chains, resources: q.resources,
+    return { at: now, builders: this.builders, awake: this.awake, sessions, tickets, limits: accountLimits(this.statusSnaps.values(), now), chains: q.chains, resources: q.resources,
       names: this.names.map((n) => ({ sessionId: n.session_id, name: n.name, pending: n.claude === 'pending' })),
       messages: this.feed(sessions), order: this.order, repos: this.repos(sessions), sprint: this.sprint(), reports: this.reports, successors: Object.fromEntries(this.clears.next) };
   }
@@ -541,7 +546,7 @@ export class FleetWatcher extends EventEmitter {
     // still goes out so "since" labels and the stalled clock move.
     const key = JSON.stringify(snap.sessions.map((s) => [s.sessionId, s.status, s.subagents, s.address, s.tags, s.tasks, s.liveness, s.lastActivity, s.title, s.currentTool, s.context?.tokens, s.context?.pct])) +
       JSON.stringify(snap.tickets.map((t) => [t.key, t.kind, t.since])) + JSON.stringify(snap.limits) + JSON.stringify(snap.names) + JSON.stringify(snap.order) + JSON.stringify(snap.repos.map((r) => [r.root, r.mtime])) + JSON.stringify(snap.sprint.mtime) + JSON.stringify(snap.reports.map((r) => [r.id, r.asked.map((a) => a.delivery), r.compile, r.replies.map((x) => x.at), r.report?.length])) + JSON.stringify(snap.messages.map((m) => [m.key, m.status, m.flags.length, !!m.ignored])) +
-      JSON.stringify(snap.chains.map((c) => [c.from, c.verdict, c.steps.length])) + JSON.stringify(snap.resources.map((r) => [r.key, r.holderId, r.queue.length, r.stuck])) + JSON.stringify(snap.successors) + JSON.stringify(snap.builders);
+      JSON.stringify(snap.chains.map((c) => [c.from, c.verdict, c.steps.length])) + JSON.stringify(snap.resources.map((r) => [r.key, r.holderId, r.queue.length, r.stuck])) + JSON.stringify(snap.successors) + JSON.stringify(snap.builders) + JSON.stringify(snap.awake);
     if (!force && key === this.lastSnapshotKey) return;
     const prev = this.lastSnapshotKey;
     this.lastSnapshotKey = key;

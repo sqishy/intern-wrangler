@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('ide', {
   previousTabs: () => ipcRenderer.invoke('tabs:previous'),
   closeTicket: (t: { sessionId: string; key: string; title: string; ticketId?: string }) => ipcRenderer.invoke('ticket:close', t),
   freeResource: (resource: string) => ipcRenderer.invoke('resource:free', resource),
+  releaseAwake: (session: string | null) => ipcRenderer.invoke('awake:release', session),
   setBuilders: (o: { limit?: number; review_limit?: number | null; session_limit?: number | null }) => ipcRenderer.invoke('builders:set', o),
   cancelBuild: (job: string) => ipcRenderer.invoke('builders:cancel', job),
   bumpBuild: (job: string) => ipcRenderer.invoke('builders:bump', job),

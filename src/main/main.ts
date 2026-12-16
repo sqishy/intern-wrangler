@@ -17,6 +17,7 @@ import { PidChecker } from './procs';
 import { unfinishedSubagents } from '../core/subagents';
 import { isRunning } from '../core/transcript';
 import { currentSession } from '../core/clears';
+import { releaseAwake } from '../fleet/awake';
 import { bumpBuild, cancelBuild, releaseBuilds, setLimits, tickBuilders } from '../fleet/builders';
 import { closeDerived, closeTickets, fleetDir, markNameSynced, setIgnored, setName, setTags, writeOrder, pruneTickets, readLock, releaseSession, unlock, writeRoster, type RosterEntry } from '../fleet/store';
 import { CpuLog } from './cpuLog';
@@ -104,6 +105,10 @@ function releaseEnded(sessionId: string, name: string): void {
     if (r.held) logToUi(`${name} ended holding ${r.resource}: released${r.next ? ' to the next in line' : ''}.`);
     else logToUi(`${name} ended while in line for ${r.resource}: taken out of the line.`);
   }
+  try {
+    const a = releaseAwake(fleetDir(), sessionId);
+    if (a.released) logToUi(`${name} ended while keeping the PC awake: taken off the list${a.restored ? '; sleep settings restored' : ''}.`);
+  } catch (e) { logToUi(`Could not restore the sleep settings after ${name} ended: ${e}`); }
   const jobs = releaseBuilds(fleetDir(), sessionId);
   if (jobs.length) logToUi(`${name} ended with ${jobs.length} build job${jobs.length === 1 ? '' : 's'} (running, in line or in review): taken off the builder list.`);
 }
@@ -300,7 +305,7 @@ app.whenReady().then(async () => {
     if (cleared) rememberTabs(ptys.list().filter((t) => t.alive)); // after a /clear, a restart resumes the new session
     updateRoster(snap, new Set(ptys.list().filter((t) => t.alive).map((t) => t.sessionId)));
     // Sessions seen to end (SessionEnd hook) that still hold or wait for a resource.
-    const involved = new Set(snap.resources.flatMap((r) => [r.holderId, ...r.queue.map((q) => q.id)]));
+    const involved = new Set([...snap.resources.flatMap((r) => [r.holderId, ...r.queue.map((q) => q.id)]), ...snap.awake.holders.map((x) => x.session_id)]);
     for (const s of snap.sessions) {
       if (s.status === 'ended' && (involved.has(s.sessionId) || s.waitsOn)) releaseEnded(s.sessionId, s.title ?? s.project);
     }
@@ -431,6 +436,10 @@ app.whenReady().then(async () => {
   setInterval(() => checkRounds(fleetDir(), app.getPath('userData'), logToUi), 30_000);
   ipcMain.handle('msg:post', (_e, to: string, text: string) => post(app.getPath('userData'), to, text));
   // Free a resource whose holder is stuck: it goes to the next in line.
+  // Keep awake (src/fleet/awake.ts): his Remove on one holder, or "Restore sleep now" for all.
+  ipcMain.handle('awake:release', (_e, session: string | null) => {
+    try { return releaseAwake(fleetDir(), session); } catch (e) { logToUi(`Could not restore the sleep settings: ${e}`); return null; }
+  });
   ipcMain.handle('resource:free', (_e, resource: string) => {
     const l = readLock(fleetDir(), resource);
     return unlock(fleetDir(), resource, l?.holder ?? '', true);
