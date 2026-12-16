@@ -44,6 +44,11 @@ Open work only, in the format of docs/TODO-FORMAT.md (the Todo tab reads it). Fi
   lock's line; when the lock is granted the job takes a slot back ahead of the builder line. Also their word: the builder role is for
   token-heavy work; light jobs such as stamps take no slot.
 
+- [ ] Locks per subagent
+  2026-12-15: lock/unlock key on the session, so two subagents of one session are both "Granted" the same resource and one's unlock
+  frees the other's hold (two real world stamps ran at once in cobblemon-adventure-world; caught in the backup step). Give each subagent
+  its own holder id (agent id from the hook context) so a lock serialises them too; until then managers hand out turns by message.
+
 ## Session API (beta)
 
 - [ ] Trial runs of the session API, then decide whether it may become a default [waits: user]
