@@ -250,7 +250,7 @@ shortcut (`npm run install-shortcut`, also repaired on start if it exists but po
 `node_modules/electron/dist/electron.exe "<repo>"` with `assets/icon.ico` and AppUserModelID `agent-ide`. No Windows toasts (his
 rule): new tickets flash the taskbar button.
 
-## Ended sessions are hidden (2026-12-02)
+## Ended sessions are hidden (2026-12-02; the checkbox, "Resume here" and the read-only rows went 2026-12-17, see "Only the app's own sessions")
 
 His rule: "just filter out the ones marked ended". The Status column and the waiting list list every session except the ended ones
 (`isRunning` in `src/core/transcript.ts`); a checkbox at the bottom of the Status column, "Show ended sessions (N)" (remembered in
@@ -755,3 +755,22 @@ removal and duplicates ignore case, `cleanTags` limits apply (32 chars, 12 tags)
 `listTags`/`setTags` in store.ts. No watcher change needed: fleetWatcher already watches `tags/*.json` recursively, so the app
 picks the change up on its own. Live only for sessions whose MCP server starts after the app's `out/` is rebuilt (`npm run build`);
 running sessions keep the old tool list until restarted. Test: `test/fleet.test.ts` "tag tool".
+
+## Only the app's own sessions (2026-12-17)
+
+His ruling: manage only the agents started in the app, but keep reconnecting to them when the app restarts.
+- **What counts as ours:** a session with an MCP config file in `<userData>/mcp/<id>.json` (written before every claude the app starts or
+  resumes), or in a live tab, or started by a /clear in one of those. The watcher (`isAppSession`, `isOurs`) does not even read other
+  transcripts, so sessions in IntelliJ cost nothing. The postman's transcripts are still read (Messages tab).
+- **What is listed:** sessions in a live tab (`hosted`). One of ours that he resumed in another terminal is left out. Ended ones of ours
+  stay in the snapshot as `ended` (never shown in Status): their locks are released and messages sent to them are flagged.
+- Gone: read-only rows and view, "Resume here", "Show ended sessions", "Open it here", `src/core/liveness.ts`, `isRunning`.
+- A tab whose claude exited stays in the strip, marked Exited, until he closes it.
+- **Reconnect:** a restart attaches to the running session host as before. /clear links of earlier runs are now loaded from
+  `successors.json` at start, so a tab cleared long ago is matched to its session at once.
+- **Resume offer after a host loss** (crash, reboot): the tabs stay in `open-tabs.json` until he presses Resume or No thanks; before, quitting
+  without answering lost them, and "Show ended sessions" was the way back.
+- Test runs no longer write his roster (`who`): they list only their own sessions. Gotcha: with `AGENT_IDE_FLEET_DIR` set, the hook
+  writes its events there but the watcher reads `~/.claude/fleet`, so a resumed test session shows "Ended".
+- Checked in a dev copy: app restart (session back with its state), host killed (offer shown), quit unanswered and started again
+  (offer still there), Resume (same id back in a tab).

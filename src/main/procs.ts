@@ -1,7 +1,7 @@
 // Which claude processes are running. Cheap check for a known pid every time (process.kill(pid, 0)); the full list of
 // claude processes (pid, start time, command line) comes from one PowerShell query on Windows (~0.4 s on one core) or `ps` elsewhere, run in the
 // background at start and then every `everyMs`. The start time tells a reused pid apart; the list also lets the watcher
-// account for sessions whose pid the hooks never recorded (see FleetWatcher, claudeProcesses).
+// tell whether a session whose pid the hooks never recorded has ended (see FleetWatcher, claudeProcesses).
 import { execFile } from 'node:child_process';
 
 export interface ClaudeProc { pid: number; started: number; cmd: string }

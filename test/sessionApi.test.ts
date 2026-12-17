@@ -130,7 +130,7 @@ describe('session API: reading and waiting', () => {
   });
   it('await-session exits when the child is done after --since, and shows the waiter meanwhile', async () => {
     const child = 'bbbbbbb1-0000-0000-0000-000000000001';
-    const entry = (state: string, last: number): RosterEntry => ({ id: child, address: null, title: 'Halcyra builder', folder: dir, state, hosted: true, last_activity: last });
+    const entry = (state: string, last: number): RosterEntry => ({ id: child, address: null, title: 'Halcyra builder', folder: dir, state, last_activity: last });
     const since = Date.now();
     writeRoster(dir, [entry('finished', since - 5000)]); // its old turn: not done yet
     const p = spawn(process.execPath, [CLI, 'await-session', 'bbbbbbb1', '--since', String(since), '--session', PARENT], { env: { ...process.env, AGENT_IDE_FLEET_DIR: dir } });
@@ -148,7 +148,7 @@ describe('session API: reading and waiting', () => {
   }, 20_000);
   it('await-session reports a child that ended', async () => {
     const child = 'bbbbbbb1-0000-0000-0000-000000000001';
-    writeRoster(dir, [{ id: child, address: null, title: 'w', folder: dir, state: 'working', hosted: true, last_activity: Date.now() }]);
+    writeRoster(dir, [{ id: child, address: null, title: 'w', folder: dir, state: 'working', last_activity: Date.now() }]);
     const p = spawn(process.execPath, [CLI, 'await-session', 'bbbbbbb1', '--since', String(Date.now())], { env: { ...process.env, AGENT_IDE_FLEET_DIR: dir } });
     const code = new Promise<number | null>((r) => p.on('exit', r));
     await new Promise((r) => setTimeout(r, 1000));

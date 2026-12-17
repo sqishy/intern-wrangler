@@ -14,16 +14,6 @@ Open work only, in the format of docs/TODO-FORMAT.md (the Todo tab reads it). Fi
 - [ ] Decide whether the Status column shows subagent transcripts [waits: user]
   `<session>/subagents/*.jsonl` only feed "Subagents working (n)" and the Queue tab's nested teammate tasks now.
 
-## Sessions outside the app
-
-- [ ] Answer permission prompts of sessions outside the app [parked]
-  They can only be answered in their own terminal. The PermissionRequest hook (tool_name, tool_input; can answer allow/deny
-  through hookSpecificOutput.decision.behavior) could let the question pane answer them.
-- [ ] Fleet tools for sessions outside the app [waits: user]
-  Install the MCP server and docs/agent-rules.md globally; needs his OK, and he sees the rules first.
-- [ ] Relay for sessions started outside the app (old step 5) [parked]
-  Parked: he chose sessions in the app.
-
 ## Session host
 
 - [ ] Start the session host outside any kill-on-close job

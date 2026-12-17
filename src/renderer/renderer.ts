@@ -13,7 +13,6 @@ import type { MirrorView } from '../main/sprintMirror';
 import type { RoundFile } from '../fleet/store';
 import type { Ticket } from '../core/transcript';
 import { formatContext, formatReset, type ContextUse, type Level } from '../core/usage';
-import { isRunning } from '../core/transcript';
 import { currentSession } from '../core/clears';
 import { shortName } from '../core/shortName';
 import { insertImgTags, removeImgTag } from './imgTags';
@@ -41,6 +40,8 @@ interface IdeApi extends LinkApi, ViewerApi {
   onExit(cb: (id: string, code: number) => void): () => void;
   log(msg: string): void;
   previousTabs(): Promise<{ sessionId: string; cwd: string }[]>;
+  /** He resumed or declined the offered tabs: do not offer them again. */
+  answeredPrevious(): void;
   closeTicket(t: { sessionId: string; key: string; title: string; ticketId?: string }): Promise<boolean>;
   freeResource(resource: string): Promise<{ released: boolean; next: string | null }>;
   releaseAwake(session: string | null): Promise<{ released: boolean; restored: unknown; left: number } | null>;
@@ -101,7 +102,7 @@ const KIND_LABEL: Record<string, string> = { decision: 'Decision', permission: '
 interface Tab { id: string; sessionId: string; spawnId: string; cwd: string; started: number; alive: boolean; term: Terminal; fit: FitAddon; pane: HTMLDivElement; renderer: 'webgl' | 'dom'; gl: WebglAddon | null; glFailed: boolean }
 const tabs = new Map<string, Tab>();
 let snap: Snapshot = { at: Date.now(), awake: { holders: [], saved: null, saved_at: null }, builders: { limit: 0, review_limit: null, session_limit: null, seq: 0, last_grant: {}, jobs: [], line: [] }, sessions: [], tickets: [], limits: [], chains: [], resources: [], names: [], messages: [], order: null, repos: [], sprint: { file: '', sprint: null, mtime: 0 }, reports: [], successors: {} };
-let selected: { kind: 'tab'; id: string } | { kind: 'external'; sessionId: string } | { kind: 'viewer' } | null = null;
+let selected: { kind: 'tab'; id: string } | { kind: 'viewer' } | null = null;
 let openTicket: string | null = null; // key of the ticket shown in the question pane (one session can have several)
 /** The key of a session's oldest open ticket, for places that open "that session's question". */
 const ticketKeyOf = (sid: string): string | null => visibleTickets().find((t) => t.sessionId === sid)?.key ?? null;
@@ -268,10 +269,10 @@ function closeTab(id: string): void {
   render();
 }
 
-/** Show a session in the terminal area: its tab if it is hosted here, else its read-only view. */
+/** Show a session's tab in the terminal area. */
 function showSession(sessionId: string): void {
   const t = tabBySession(sessionId);
-  select(t ? { kind: 'tab', id: t.id } : { kind: 'external', sessionId });
+  if (t) select({ kind: 'tab', id: t.id });
 }
 
 function select(s: typeof selected): void {
@@ -285,25 +286,25 @@ function select(s: typeof selected): void {
 }
 
 // ---------- render ----------
-interface Row { key: string; name: string; status: string; since: number; detail: string; hosted: Tab | null; view: SessionView | null; running: boolean }
-let runningIds = new Set<string>(); // sessions shown as running (the waiting list follows the same rule)
-let showEnded = localStorage.getItem('showEnded') === '1'; // the checkbox at the bottom of the Status column
+interface Row { key: string; name: string; status: string; since: number; detail: string; hosted: Tab; view: SessionView | null; running: boolean }
+let runningIds = new Set<string>(); // sessions running in a tab (the waiting list follows the same rule)
 
+/** One row per tab: the app manages only the sessions started in it (his ruling, 2026-12-17). */
 function rows(): Row[] {
   const out: Row[] = [];
   const seen = new Set<string>();
   for (const s of snap.sessions) {
-    const hosted = tabBySession(s.sessionId) ?? null;
+    const hosted = tabBySession(s.sessionId);
+    if (!hosted) continue;
     seen.add(s.sessionId);
-    const status = hosted && !hosted.alive ? 'exited' : s.status;
+    const status = !hosted.alive ? 'exited' : s.status;
     let detail = '';
     if (status === 'working' || status === 'stalled') detail = s.currentTool ? `Running ${s.currentTool}` : 'Thinking';
     else if (status === 'you') detail = snap.tickets.find((t) => t.sessionId === s.sessionId)?.title ?? '';
     else if ((status === 'other' || status === 'blocked') && s.waitsOn) detail = waitText(s.waitsOn);
     else if (s.interrupted) detail = 'Interrupted by you';
     else detail = (s.lastAssistantText ?? s.lastPrompt ?? '').split('\n').find((l) => l.trim()) ?? '';
-    const running = isRunning(s, hosted ? hosted.alive : null);
-    out.push({ key: s.sessionId, name: displayName(s), status: running || status === 'exited' ? status : 'ended', since: status === 'you' || status === 'finished' ? s.phaseSince || s.lastActivity : s.lastActivity, detail, hosted, view: s, running });
+    out.push({ key: s.sessionId, name: displayName(s), status, since: status === 'you' || status === 'finished' ? s.phaseSince || s.lastActivity : s.lastActivity, detail, hosted, view: s, running: hosted.alive });
   }
   for (const t of tabs.values()) {
     if (seen.has(t.sessionId)) continue;
@@ -416,7 +417,7 @@ function moveInOrder(sid: string, target: string, after: boolean): void {
 /** Alt+Up / Alt+Down: swap with the neighbour shown above or below it (in its tag section, when grouped). */
 function moveByKey(sid: string, dir: -1 | 1): void {
   const el = document.activeElement?.closest<HTMLElement>('#status-list .row');
-  const rowsShown = [...document.querySelectorAll<HTMLElement>('#status-list > .row:not(.ended-row), #status-list > .tag-head')];
+  const rowsShown = [...document.querySelectorAll<HTMLElement>('#status-list > .row, #status-list > .tag-head')];
   const i = el ? rowsShown.indexOf(el) : -1;
   const n = i >= 0 ? rowsShown[i + dir] : undefined;
   if (!n || !n.classList.contains('row')) return; // the edge of the list or of its section
@@ -713,36 +714,11 @@ function syncNames(): void {
   }
 }
 
-/** The bottom of the Status column: the empty note and the ended sessions behind their checkbox. */
-function renderStatusTail(list: HTMLElement, all: Row[], endedRows: Row[], rowEl: (r: Row, sel: boolean, extra: string) => HTMLElement,
-  resumeButton: (r: Row, mayBeOpen: boolean) => HTMLElement, now: number): void {
-  if (!all.length) list.append(h('p', { class: 'empty' }, 'No session is running.'));
-  // Ended sessions: a checkbox at the bottom (remembered); when on, listed greyed, each with "Resume here".
-  const box = h('input', { type: 'checkbox', id: 'show-ended' }) as HTMLInputElement;
-  box.checked = showEnded;
-  box.onchange = () => { showEnded = box.checked; localStorage.setItem('showEnded', showEnded ? '1' : '0'); render(); };
-  list.append(h('label', { class: 'ended-toggle', for: 'show-ended' }, box, ` Show ended sessions (${endedRows.length})`));
-  if (showEnded) {
-    for (const r of endedRows) {
-      const el = rowEl(r, false, ' ended-row');
-      el.title = 'Ended';
-      el.append(dot('#5f646c'),
-        h('span', { class: 'row-body' },
-          h('span', { class: 'row-top' }, h('span', { class: 'row-name' }, r.name), h('span', { class: 'row-since' }, ago(r.view?.lastActivity ?? r.since, now))),
-          h('span', { class: 'row-detail' }, r.detail),
-          h('span', { class: 'row-actions' }, resumeButton(r, false))));
-      list.append(el);
-    }
-  }
-
-}
-
 function render(): void {
   const now = Date.now();
   const everything = applyOrder(rows());
-  // Only running sessions are listed (and counted); the rest sit behind "Show ended sessions".
+  // Only running sessions are listed (and counted); a tab whose claude has exited stays in the strip until he closes it.
   const all = everything.filter((r) => r.running);
-  const endedRows = everything.filter((r) => !r.running);
   runningIds = new Set(all.map((r) => r.key));
   $('session-count').textContent = `${all.length} running`;
 
@@ -760,26 +736,11 @@ function render(): void {
 
   // status column
   const list = $('status-list');
-  /**
-   * "Resume here": a new tab running claude --resume <id> in the session's folder. A session that may still be open somewhere
-   * else (a read-only one that is running) asks once to close it there first: two copies of one session would both write to it.
-   */
-  const resumeButton = (r: Row, mayBeOpen: boolean): HTMLElement => {
-    const asked = resumeAsked.has(r.key);
-    const b = h('button', { type: 'button', class: 'row-resume', title: `claude --resume ${r.key}` }, mayBeOpen && asked ? 'Closed it there? Resume here' : 'Resume here');
-    b.onclick = (e) => {
-      e.stopPropagation();
-      if (mayBeOpen && !asked) { resumeAsked.add(r.key); render(); return; }
-      resumeAsked.delete(r.key);
-      void resumeTab(r.key, r.view?.cwd ?? r.hosted?.cwd ?? null);
-    };
-    return b;
-  };
-  const rowEl = (r: Row, sel: boolean, extra: string): HTMLElement => {
-    const el = h('div', { role: 'button', tabindex: '0', class: 'row' + (sel ? ' sel' : '') + extra, 'aria-pressed': String(sel), 'data-sid': r.key,
+  const rowEl = (r: Row, sel: boolean): HTMLElement => {
+    const el = h('div', { role: 'button', tabindex: '0', class: 'row' + (sel ? ' sel' : ''), 'aria-pressed': String(sel), 'data-sid': r.key,
       draggable: 'true', title: 'Drag to reorder (or Alt+Up / Alt+Down)' });
     makeDraggable(el, r.key);
-    const open = () => (r.hosted ? select({ kind: 'tab', id: r.hosted.id }) : select({ kind: 'external', sessionId: r.key }));
+    const open = () => select({ kind: 'tab', id: r.hosted.id });
     el.onclick = open;
     // Renaming is right-click only (his rule, 2026-12-02: no double-click).
     el.oncontextmenu = (e) => { e.preventDefault(); showMenu(e.clientX, e.clientY, [['Rename', () => startRename(r.key, 'row', r.name)], ['Auto-name', () => autoName(r.key, 'row', r.name)], ['Tags…', () => editTags(r.key, r.name, e.clientX, e.clientY)]]); };
@@ -791,9 +752,8 @@ function render(): void {
   };
   const rowFor = (r: Row): HTMLElement => {
     const st = STATES[r.status];
-    const sel = (selected?.kind === 'tab' && r.hosted?.id === selected.id) || (selected?.kind === 'external' && selected.sessionId === r.key);
-    const name = h('span', { class: 'row-name', title: r.view?.cwd ?? r.hosted?.cwd ?? '' }, r.name);
-    const tag = r.hosted ? null : h('span', { class: 'row-tag', title: 'Started outside the app: read-only' }, 'read-only');
+    const sel = selected?.kind === 'tab' && r.hosted.id === selected.id;
+    const name = h('span', { class: 'row-name', title: r.view?.cwd ?? r.hosted.cwd }, r.name);
     const label = h('span', { class: 'row-label' }, r.status === 'subagents' && r.view ? `${st.label} (${r.view.subagents})` : st.label);
     label.style.color = st.color;
     const c = r.view?.context;
@@ -803,27 +763,26 @@ function render(): void {
       label.append(pct);
     }
     label.title = contextTip(c);
-    const el = rowEl(r, sel, '');
+    const el = rowEl(r, sel);
     el.append(dot(st.color),
       h('span', { class: 'row-body' },
-        h('span', { class: 'row-top' }, h('span', { style: 'display:flex;min-width:0;align-items:baseline' }, name, tag), h('span', { class: 'row-since' }, ago(r.since, now))),
+        h('span', { class: 'row-top' }, h('span', { style: 'display:flex;min-width:0;align-items:baseline' }, name), h('span', { class: 'row-since' }, ago(r.since, now))),
         label,
         h('span', { class: 'row-detail' }, r.detail),
-        r.view?.tags.length ? h('span', { class: 'row-tags' }, ...r.view.tags.map((t) => h('span', { class: 'row-tagchip' }, t))) : null,
-        r.hosted ? null : h('span', { class: 'row-actions' }, resumeButton(r, true))));
+        r.view?.tags.length ? h('span', { class: 'row-tags' }, ...r.view.tags.map((t) => h('span', { class: 'row-tagchip' }, t))) : null));
     return el;
   };
   renderTagBar(all);
   const holdList = renaming?.where === 'row' || dragSid != null;
   if (!holdList) list.replaceChildren(...statusGroups(all, rowFor));
-  if (!holdList) renderStatusTail(list, all, endedRows, rowEl, resumeButton, now);
+  if (!holdList && !all.length) list.append(h('p', { class: 'empty' }, 'No session is running.'));
 
   // tab strip
   const strip = $('tab-strip');
   const orderIdx = new Map(everything.map((r, i) => [r.key, i]));
   const tabsInOrder = [...tabs.values()].sort((a, b) => (orderIdx.get(a.sessionId) ?? -1) - (orderIdx.get(b.sessionId) ?? -1));
   if (renaming?.where !== 'tab' && !dragSid) strip.replaceChildren(...tabsInOrder.map((t) => {
-    const r = all.find((x) => x.hosted === t);
+    const r = everything.find((x) => x.hosted === t);
     const st = STATES[r?.status ?? 'starting'];
     const sel = selected?.kind === 'tab' && selected.id === t.id;
     const x = h('button', { type: 'button', class: 'x', 'aria-label': 'Close tab', title: 'Close tab (ends the session)' }, '×');
@@ -848,8 +807,7 @@ function render(): void {
   }
   stripAfterRender(strip);
 
-  // terminal area: hosted terminal or read-only view
-  const ro = $('readonly');
+  // terminal area
   if (viewer) viewer.el.hidden = selected?.kind !== 'viewer';
   $('term-host').hidden = selected?.kind === 'viewer';
   for (const t of tabs.values()) {
@@ -857,23 +815,16 @@ function render(): void {
     setGl(t, !t.pane.hidden);
   }
   const sel = selected;
-  const cur = sel?.kind === 'tab' ? all.find((r) => r.hosted?.id === sel.id) : sel?.kind === 'external' ? all.find((r) => r.key === sel.sessionId) : undefined;
+  const cur = sel?.kind === 'tab' ? everything.find((r) => r.hosted.id === sel.id) : undefined;
   const bar = $('cur-bar');
   if (sel?.kind === 'viewer') bar.replaceChildren(h('span', { class: 'muted' }, 'Markdown viewer: .md links open here (Ctrl+click opens the default program). It reloads when the file changes.'));
   else if (cur) {
     const st = STATES[cur.status];
     const lab = h('strong', {}, st.label); lab.style.color = st.color;
     bar.replaceChildren(h('span', { style: 'display:flex;align-items:center;gap:6px' }, dot(st.color), lab),
-      h('span', { class: 'mono' }, cur.view?.cwd ?? cur.hosted?.cwd ?? ''),
-      h('span', {}, cur.hosted ? `hosted · ${cur.hosted.renderer}` : 'started outside the app: read-only'));
+      h('span', { class: 'mono' }, cur.view?.cwd ?? cur.hosted.cwd),
+      h('span', {}, `hosted · ${cur.hosted.renderer}`));
   } else bar.replaceChildren(h('span', { class: 'muted' }, 'Press + to start claude in a folder.'));
-  if (selected?.kind === 'external' && cur?.view) {
-    ro.hidden = false;
-    ro.replaceChildren(...[
-      h('p', { class: 'note' }, `This session runs outside the app, so it is shown read-only from its transcript. To work in it here, close it where it runs and resume it with + (claude --resume ${cur.view.sessionId}).`),
-      cur.view.lastPrompt ? h('div', { class: 'prompt' }, '> ' + cur.view.lastPrompt.slice(0, 2000)) : null,
-      cur.view.lastAssistantText ? h('div', { class: 'said' }, cur.view.lastAssistantText.slice(-6000)) : null].filter((x): x is HTMLElement => x !== null));
-  } else ro.hidden = true;
 
   renderWaiting(now);
   renderQueue(now);
@@ -884,7 +835,6 @@ const drafts = new Map<string, string>(); // by ticket key
 /** Images pasted or dropped into the question box, by ticket key (sent with the message as saved PNG paths). */
 const pastedImages = new Map<string, { type: string; data: Uint8Array; url: string }[]>();
 const sentLog: string[] = [];
-const resumeAsked = new Set<string>(); // external sessions whose "Open it here" was clicked once (asks to confirm)
 let paneSig = ''; // what the question pane currently shows; rebuilt only when this changes (keeps the text box's focus)
 
 /** Questions of running sessions only: a session that ended can no longer be answered. */
@@ -929,8 +879,8 @@ function renderWaiting(now: number): void {
         h('span', { class: 'row-label amber' }, KIND_LABEL[t.kind] ?? t.kind),
         h('span', { class: 'row-title' }, t.title),
         talking ? h('span', { class: 'small', style: 'color:#8ab4f8' }, 'draft') : null));
-    // Like the mock-up: the question opens in the pane and the terminal switches to that session (its tab, scrolled into view,
-    // or the read-only view of a session started outside the app).
+    // Like the mock-up: the question opens in the pane and the terminal switches to that session (its tab, scrolled
+    // into view).
     b.onclick = () => { openTicket = t.key; showSession(t.sessionId); };
     return b;
   }));
@@ -945,9 +895,9 @@ function renderQuestion(t: Ticket | null, now: number): void {
     return;
   }
   const hosted = tabBySession(t.sessionId);
-  const live = !!hosted?.alive;
-  const menu = t.kind === 'permission' && live ? parseMenu(screenLines(hosted!)) : null;
-  const sig = JSON.stringify([t.key, t.title, t.steps.length, live, menu?.items.map((i) => i.label), resumeAsked.has(t.sessionId)]);
+  if (!hosted?.alive) return; // visibleTickets has running tabs only
+  const menu = t.kind === 'permission' ? parseMenu(screenLines(hosted)) : null;
+  const sig = JSON.stringify([t.key, t.title, t.steps.length, menu?.items.map((i) => i.label)]);
   if (sig === paneSig) {
     const w = q.querySelector('.q-waited');
     if (w) w.textContent = `waiting ${ago(t.since, now)}`;
@@ -957,7 +907,7 @@ function renderQuestion(t: Ticket | null, now: number): void {
 
   const name = nameOf(t.sessionId);
   const show = h('button', { type: 'button', class: 'link' }, 'show the whole session');
-  show.onclick = () => hosted ? select({ kind: 'tab', id: hosted.id }) : select({ kind: 'external', sessionId: t.sessionId });
+  show.onclick = () => select({ kind: 'tab', id: hosted.id });
   const closeBtn = h('button', { type: 'button', class: 'q-close', 'aria-label': 'Close this question yourself', title: 'For when the agent did not close it' }, 'Close');
   closeBtn.onclick = async () => {
     await ide.closeTicket({ sessionId: t.sessionId, key: t.key, title: t.title, ticketId: t.ticketId });
@@ -970,7 +920,7 @@ function renderQuestion(t: Ticket | null, now: number): void {
   const steps = t.source === 'agent'
     ? [...t.steps.filter((st) => !(st.k === 'tool' && st.t.startsWith('mcp__fleet__'))), { k: 'agent' as const, t: t.context }]
     : t.steps.length ? t.steps : [{ k: 'agent' as const, t: t.context }];
-  const cwdOfTicket = snap.sessions.find((s) => s.sessionId === t.sessionId)?.cwd ?? hosted?.cwd ?? null;
+  const cwdOfTicket = snap.sessions.find((s) => s.sessionId === t.sessionId)?.cwd ?? hosted.cwd;
   const thread = h('div', { class: 'q-thread' }, ...steps.map((st, i) => {
     const last = i === steps.length - 1 && st.k === 'agent';
     const text = st.k === 'tool' ? '● ' + st.t : st.k === 'you' ? '> ' + st.t : st.t;
@@ -979,36 +929,33 @@ function renderQuestion(t: Ticket | null, now: number): void {
   const form = h('form', { class: 'q-form' }) as HTMLFormElement;
 
   if (t.kind === 'permission') {
-    if (live && menu) {
+    if (menu) {
       // Answer with the key the prompt expects: its number.
       form.append(h('p', { class: 'q-note' }, menu.question ?? 'The session asks:'),
         h('div', { class: 'q-opts' }, ...menu.items.map((it) => {
           const b = h('button', { type: 'button', class: 'q-opt menu' }, `${it.n}. ${it.label}`);
           b.onclick = () => {
-            ide.write(hosted!.id, keysForItem(it.n));
+            ide.write(hosted.id, keysForItem(it.n));
             logSent(`Answered ${name}'s permission prompt: ${it.n}. ${it.label}`);
             paneSig = '';
           };
           return b;
         })));
-    } else if (live) {
-      form.append(h('p', { class: 'q-note' }, 'The permission prompt is not on the screen of its tab right now. Open the tab to answer it.'));
     } else {
-      form.append(h('p', { class: 'q-note' }, 'A permission prompt in a session started outside the app has to be answered in its own terminal.'));
+      form.append(h('p', { class: 'q-note' }, 'The permission prompt is not on the screen of its tab right now. Open the tab to answer it.'));
     }
-    const row = h('div', { class: 'q-row' });
-    if (live) { const o = h('button', { type: 'button', class: 'q-secondary' }, `Open the ${name} tab`); o.onclick = () => select({ kind: 'tab', id: hosted!.id }); row.append(o); }
-    else row.append(h('span'));
-    row.append(closeBtn);
+    const o = h('button', { type: 'button', class: 'q-secondary' }, `Open the ${name} tab`);
+    o.onclick = () => select({ kind: 'tab', id: hosted.id });
+    const row = h('div', { class: 'q-row' }, o, closeBtn);
     form.append(row);
   } else {
     const draft = drafts.get(t.key) ?? '';
     const inputId = 'q-input';
-    const box = h('textarea', { id: inputId, rows: '2', autocomplete: 'off', placeholder: live ? 'Ask a question, or pick / type your answer' : '' }) as HTMLTextAreaElement;
+    const box = h('textarea', { id: inputId, rows: '2', autocomplete: 'off', placeholder: 'Ask a question, or pick / type your answer' }) as HTMLTextAreaElement;
     box.value = draft;
     const send = h('button', { type: 'submit', class: 'q-send' }, 'Send') as HTMLButtonElement;
     const imgs = () => pastedImages.get(t.key) ?? [];
-    const sync = () => { send.disabled = !live || (box.value.trim() === '' && imgs().length === 0); };
+    const sync = () => { send.disabled = box.value.trim() === '' && imgs().length === 0; };
     // Pasted / dropped images: thumbnails under the box, each removable.
     const thumbs = h('div', { class: 'q-thumbs' });
     const drawThumbs = () => {
@@ -1038,14 +985,14 @@ function renderQuestion(t: Ticket | null, now: number): void {
       drawThumbs(); sync();
       await Promise.all(files.map(async (f, i) => { slots[i].data = new Uint8Array(await f.arrayBuffer()); }));
     };
-    if (t.options.length && live) {
+    if (t.options.length) {
       form.append(h('div', { class: 'q-opts' }, ...t.options.map((o) => {
         const b = h('button', { type: 'button', class: 'q-opt' + (draft === o ? ' on' : '') }, o);
         b.onclick = () => { box.value = o; drafts.set(t.key, o); sync(); box.focus(); form.querySelectorAll('.q-opt').forEach((x) => x.classList.toggle('on', x === b)); };
         return b;
       })));
     }
-    form.append(h('label', { for: inputId }, live ? `Message ${name}: ask about it or answer it` : `Message ${name}`), box);
+    form.append(h('label', { for: inputId }, `Message ${name}: ask about it or answer it`), box);
     form.append(thumbs);
     drawThumbs();
     box.oninput = () => { drafts.set(t.key, box.value); sync(); };
@@ -1070,7 +1017,7 @@ function renderQuestion(t: Ticket | null, now: number): void {
       e.preventDefault();
       let text = box.value.trim();
       const images = imgs();
-      if ((!text && !images.length) || !hosted) return;
+      if (!text && !images.length) return;
       // Images go as files: saved as PNGs in ~/.claude/fleet/pasted/ and their paths added to the message (Claude reads images by
       // path). Claude Code's own image paste would need his clipboard overwritten, so it is not used.
       if (images.length) {
@@ -1091,25 +1038,7 @@ function renderQuestion(t: Ticket | null, now: number): void {
       sync();
       logSent(`Sent to ${name}: ${text.length > 80 ? text.slice(0, 80) + '...' : text}`);
     };
-    if (!live) {
-      box.disabled = true;
-      const s = snap.sessions.find((x) => x.sessionId === t.sessionId);
-      form.append(h('p', { class: 'q-note' }, 'This session was started outside the app, so it cannot be answered from here. Open it here with ',
-        h('code', {}, `claude --resume ${t.sessionId}`), hosted ? ' (its tab has exited).' : '.'));
-      if (resumeAsked.has(t.sessionId)) {
-        form.append(h('p', { class: 'q-warn' }, 'Close it in its own terminal first: two copies of one session would both write to it.'));
-      }
-      const open = h('button', { type: 'button', class: 'q-secondary' }, resumeAsked.has(t.sessionId) ? 'It is closed there: open it here' : 'Open it here');
-      open.onclick = () => {
-        if (!resumeAsked.has(t.sessionId)) { resumeAsked.add(t.sessionId); paneSig = ''; render(); return; }
-        resumeAsked.delete(t.sessionId);
-        void resumeTab(t.sessionId, s?.cwd ?? null);
-      };
-      const row = h('div', { class: 'q-row' }, open, closeBtn);
-      form.append(row);
-    } else {
-      form.append(h('div', { class: 'q-row' }, send, closeBtn));
-    }
+    form.append(h('div', { class: 'q-row' }, send, closeBtn));
     sync();
   }
 
@@ -1118,7 +1047,7 @@ function renderQuestion(t: Ticket | null, now: number): void {
       h('span', { class: 'kind' }, KIND_LABEL[t.kind] ?? t.kind),
       h('span', { class: 'muted q-waited', style: 'font-size:12px' }, `waiting ${ago(t.since, now)}`), show),
     h('h2', { class: 'q-title' }, t.title),
-    h('p', { class: 'q-sub' }, !live ? 'Started outside the app: read-only.' : t.kind === 'permission' ? 'Hosted in a tab here: a choice presses its number in the terminal.' : 'Hosted in a tab here: Send types into its terminal.'),
+    h('p', { class: 'q-sub' }, t.kind === 'permission' ? 'Hosted in a tab here: a choice presses its number in the terminal.' : 'Hosted in a tab here: Send types into its terminal.'),
     thread,
     form);
   const th = q.querySelector('.q-thread');
@@ -1135,6 +1064,7 @@ function screenChanged(id: string): void {
 }
 
 // ---------- launching and resuming ----------
+/** Only for the tabs that were open when the session host stopped (offerPreviousTabs). */
 async function resumeTab(sessionId: string, cwd: string | null): Promise<HostedTab> {
   const size = termSize();
   const tab = await ide.spawn({ cwd: cwd ?? defaults.cwd, resume: sessionId, ...size });
@@ -1146,7 +1076,7 @@ async function resumeTab(sessionId: string, cwd: string | null): Promise<HostedT
 }
 
 // "Frequently used" (his ask, 2026-12-02: instead of resuming a recent session): the folders his sessions run in most, so a
-// new session in a project he works in often is one click. Resuming stays in the Status column ("Show ended sessions").
+// new session in a project he works in often is one click.
 let frequentAsked = 0;
 function renderRecent(): void {
   const box = $('recent');
@@ -1223,7 +1153,7 @@ function goToSession(sid: string): void {
   const t = tabBySession(sid);
   const k = ticketKeyOf(sid); if (k) openTicket = k;
   paneSig = '';
-  select(t ? { kind: 'tab', id: t.id } : { kind: 'external', sessionId: sid });
+  if (t) select({ kind: 'tab', id: t.id }); else render();
 }
 
 function chip(name: string, color: string, label: string): HTMLElement {
@@ -1856,8 +1786,8 @@ async function offerPreviousTabs(list?: { sessionId: string; cwd: string }[], wh
   const names = prev.map((p) => { const s = snap.sessions.find((x) => x.sessionId === p.sessionId); return s ? displayName(s) : shortPath(p.cwd); });
   const yes = h('button', { type: 'button', class: 'primary' }, prev.length === 1 ? 'Resume it' : `Resume all ${prev.length}`);
   const no = h('button', { type: 'button' }, 'No thanks');
-  yes.onclick = async () => { banner.hidden = true; for (const p of prev) await resumeTab(p.sessionId, p.cwd); };
-  no.onclick = () => { banner.hidden = true; };
+  yes.onclick = async () => { banner.hidden = true; for (const p of prev) await resumeTab(p.sessionId, p.cwd); ide.answeredPrevious(); };
+  no.onclick = () => { banner.hidden = true; ide.answeredPrevious(); };
   banner.replaceChildren(h('span', {}, `${prev.length === 1 ? 'A session was' : `${prev.length} sessions were`} ${why}: ${names.join(', ')}.`), yes, no);
   banner.hidden = false;
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  applyHookEvent, applyRawLine, deriveStatus, endsInQuestion, isRunning, lineMatters, newSession, parseOptions, questionLine, sameEvent, ticketFor,
+  applyHookEvent, applyRawLine, deriveStatus, endsInQuestion, lineMatters, newSession, parseOptions, questionLine, sameEvent, ticketFor,
 } from '../src/core/transcript';
 
 // Lines shaped like real Claude Code 2.1 transcript lines (trimmed to the fields that matter).
@@ -282,13 +282,6 @@ describe('running or not', () => {
     applyHookEvent(s, { ts: T0, event: 'SessionStart', session_id: 'S', claude_pid: 111, claude_started: 5 });
     applyHookEvent(s, { ts: T0 - 10, event: 'Stop', session_id: 'S', claude_pid: 99, claude_started: 1 });
     expect([s.pid, s.pidStarted]).toEqual([111, 5]);
-  });
-  it('everything is listed except what has ended (hosted: the pty decides)', () => {
-    expect(isRunning({ liveness: 'dead' }, true)).toBe(true);
-    expect(isRunning({ liveness: 'alive' }, false)).toBe(false);
-    expect(isRunning({ liveness: 'alive' }, null)).toBe(true);
-    expect(isRunning({ liveness: 'unknown' }, null)).toBe(true);
-    expect(isRunning({ liveness: 'dead' }, null)).toBe(false);
   });
 });
 

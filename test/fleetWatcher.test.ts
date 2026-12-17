@@ -124,6 +124,38 @@ describe('session names', () => {
   });
 });
 
+describe('only the app\'s own sessions', () => {
+  it('reads and lists sessions started in the app, /clear successors included; never others', async () => {
+    const projects = path.join(root, 'projects');
+    const proj = path.join(projects, 'C--x-demo');
+    fs.mkdirSync(proj, { recursive: true });
+    const ids = ['TAB', 'CLEARED', 'OUTSIDE', 'MOVED', 'GONE'];
+    for (const id of ids) fs.writeFileSync(path.join(proj, `${id}.jsonl`), userLine('go') + '\n' + endLine('Tea or coffee?') + '\n');
+    const fleet = path.join(root, 'fleet');
+    fs.mkdirSync(fleet, { recursive: true });
+    fs.writeFileSync(path.join(fleet, 'successors.json'), JSON.stringify({ FIRST: 'CLEARED' })); // cleared in an earlier run of the app
+    const ours = new Set(['TAB', 'FIRST', 'MOVED', 'GONE']);
+    w = new FleetWatcher({ projectsDir: projects, eventsFile: path.join(fleet, 'events.jsonl'), statusDir: path.join(fleet, 'status'), fleetDir: fleet,
+      activeWithinMs: 24 * 3600_000, stalledAfterMs: 600_000, rescanMs: 500, debounceMs: 20,
+      isAppSession: (id) => ours.has(id), hosted: () => ['TAB', 'FIRST'],
+      claudeProcesses: () => [{ pid: 1, cmd: 'claude.exe --resume MOVED' }, { pid: 2, cmd: 'claude.exe' }] });
+    const first = nextSnapshot(w, (s) => s.sessions.length > 0);
+    w.start();
+    const snap = await first;
+    // MOVED runs in another terminal now: left out. GONE has ended: kept as ended, so its locks are released.
+    expect(Object.fromEntries(snap.sessions.map((s) => [s.sessionId, s.status]))).toEqual({ TAB: 'you', CLEARED: 'you', GONE: 'ended' });
+    expect(snap.tickets.map((t) => t.sessionId).sort()).toEqual(['CLEARED', 'TAB']);
+    expect(w.get('OUTSIDE')).toBeUndefined();
+    // New activity outside is not picked up either; a session started in the app later is.
+    ours.add('NEW');
+    fs.appendFileSync(path.join(proj, 'OUTSIDE.jsonl'), userLine('more') + '\n');
+    fs.writeFileSync(path.join(proj, 'NEW.jsonl'), userLine('go') + '\n');
+    await new Promise((r) => setTimeout(r, 700));
+    expect(w.get('OUTSIDE')).toBeUndefined();
+    expect(w.get('NEW')).toBeDefined();
+  });
+});
+
 describe('test sessions', () => {
   it('are left out unless shown, by folder or by the hook marker', async () => {
     const projects = path.join(root, 'projects');

@@ -15,8 +15,8 @@ import { FleetWatcher, defaultWatcherOptions, type Snapshot } from '../core/flee
 import { PtyHost, findOnPath, type HostedTab } from './ptyHost';
 import { PidChecker } from './procs';
 import { unfinishedSubagents } from '../core/subagents';
-import { isRunning } from '../core/transcript';
 import { currentSession } from '../core/clears';
+import { readSuccessors } from '../core/clearsFile';
 import { releaseAwake } from '../fleet/awake';
 import { bumpBuild, cancelBuild, releaseBuilds, setLimits, tickBuilders } from '../fleet/builders';
 import { closeDerived, closeTickets, fleetDir, markNameSynced, setIgnored, setName, setTags, writeOrder, pruneTickets, readLock, releaseSession, unlock, writeRoster, type RosterEntry } from '../fleet/store';
@@ -74,8 +74,23 @@ function writeHookSettings(): string {
   return file;
 }
 
+/**
+ * Every session ever started (or resumed) in the app: each has an MCP config file, written before its claude starts. The watcher reads
+ * and lists only these.
+ */
+let appSessionIds: Set<string> | null = null;
+function appSessions(): Set<string> {
+  if (!appSessionIds) {
+    let files: string[] = [];
+    try { files = fs.readdirSync(path.join(app.getPath('userData'), 'mcp')); } catch { /* none yet */ }
+    appSessionIds = new Set(files.filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)));
+  }
+  return appSessionIds;
+}
+
 /** Per-session: the fleet MCP server (it must know which session it serves) and the agent rules. */
 function sessionArgs(sessionId: string): string[] {
+  appSessions().add(sessionId);
   const fwd = (p: string) => p.replace(/\\/g, '/');
   const file = path.join(app.getPath('userData'), 'mcp', `${sessionId}.json`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -86,10 +101,17 @@ function sessionArgs(sessionId: string): string[] {
 
 // The tabs that were open, so the next start can offer to resume them.
 const openTabsFile = () => path.join(app.getPath('userData'), 'open-tabs.json');
-function rememberTabs(tabs: HostedTab[]): void {
-  try { fs.writeFileSync(openTabsFile(), JSON.stringify(tabs.map((t) => ({ sessionId: t.sessionId, cwd: t.cwd })), null, 1)); } catch { /* */ }
+type OpenTab = { sessionId: string; cwd: string };
+let openTabs: OpenTab[] = [];
+/** Tabs lost with the host that he was offered to resume and has not answered: kept in the file, so quitting does not lose them. */
+let offeredTabs: OpenTab[] = [];
+function rememberTabs(tabs: OpenTab[]): void {
+  openTabs = tabs.map((t) => ({ sessionId: t.sessionId, cwd: t.cwd }));
+  const all = [...openTabs, ...offeredTabs.filter((o) => !openTabs.some((t) => t.sessionId === o.sessionId))];
+  try { fs.writeFileSync(openTabsFile(), JSON.stringify(all, null, 1)); } catch { /* */ }
 }
-function previousTabs(): { sessionId: string; cwd: string }[] {
+function offerTabs(tabs: OpenTab[]): void { offeredTabs = tabs; rememberTabs(openTabs); }
+function previousTabs(): OpenTab[] {
   try { return JSON.parse(fs.readFileSync(openTabsFile(), 'utf8')); } catch { return []; }
 }
 
@@ -114,12 +136,14 @@ function releaseEnded(sessionId: string, name: string): void {
 }
 
 let rosterKey = '';
-/** The fleet's sessions for the `who` tool, written when they change. */
+/** The fleet's sessions (those in the app's tabs) for the `who` tool, written when they change. */
 function updateRoster(snap: Snapshot, hosted: Set<string>): void {
-  const sessions: RosterEntry[] = snap.sessions.filter((s) => isRunning(s, hosted.has(s.sessionId) ? true : null)).map((s) => ({
-    id: s.sessionId, address: s.address, tags: s.tags, title: s.title ?? s.project, folder: s.cwd, state: s.status, hosted: hosted.has(s.sessionId), last_activity: s.lastActivity,
+  // A test run lists only its own sessions: never over his roster.
+  if (flag('dev-control') && !process.env.AGENT_IDE_FLEET_DIR) return;
+  const sessions: RosterEntry[] = snap.sessions.filter((s) => hosted.has(s.sessionId)).map((s) => ({
+    id: s.sessionId, address: s.address, tags: s.tags, title: s.title ?? s.project, folder: s.cwd, state: s.status, last_activity: s.lastActivity,
   }));
-  const key = JSON.stringify(sessions.map((s) => [s.id, s.address, s.title, s.state, s.hosted, s.tags]));
+  const key = JSON.stringify(sessions.map((s) => [s.id, s.address, s.title, s.state, s.tags]));
   if (key === rosterKey) return;
   rosterKey = key;
   try { writeRoster(fleetDir(), sessions); } catch (e) { console.warn(`roster: ${e}`); }
@@ -275,23 +299,31 @@ app.whenReady().then(async () => {
     defaultCwd: DEFAULT_CWD,
     // Hosted sessions get the fleet hooks through --settings (per process; nothing global is touched).
     hookSettings: flag('no-hooks') ? null : writeHookSettings(),
-    send: (channel, ...args) => win?.webContents.send(channel, ...args),
+    send: (channel, ...args) => {
+      if (channel === 'host:restarted') offerTabs(args[0] as OpenTab[]);
+      win?.webContents.send(channel, ...args);
+    },
     sessionArgs: flag('no-fleet') ? undefined : sessionArgs,
     onTabsChanged: rememberTabs,
-    currentSession: (id) => currentSession(lastSnapshot?.successors ?? {}, id),
+    currentSession: (id) => currentSession(lastSnapshot?.successors ?? readSuccessors(fleetDir()), id),
     onExit: (tab) => releaseEnded(tab.sessionId, lastSnapshot?.sessions.find((s) => s.sessionId === tab.sessionId)?.title ?? tab.sessionId.slice(0, 8)),
   });
   const lastTime = previousTabs(); // read before any tab of this run overwrites it
   // Sessions live in the session host. If it is running, its sessions simply carry on; if not (first start, crash, reboot),
   // it is started and the tabs that were open can be resumed.
-  let fresh = true;
-  try { fresh = (await ptys.start()).fresh; } catch (e) { console.error(`[host] ${e}`); dialog.showErrorBox('Intern Wrangler', `The session host could not start: ${e}`); }
+  try { await ptys.start(); } catch (e) { console.error(`[host] ${e}`); dialog.showErrorBox('Intern Wrangler', `The session host could not start: ${e}`); }
+  // What was open and is not in the host any more (a running host keeps its tabs, exited ones too).
+  const inHost = new Set(ptys.list().map((t) => t.sessionId));
+  openTabs = ptys.list().filter((t) => t.alive);
+  offerTabs(lastTime.filter((t) => !inHost.has(currentSession(readSuccessors(fleetDir()), t.sessionId))));
   createWindow();
 
   // Running or not: the claude process of each session (pid from the hooks), checked cheaply; start times now and then.
+  const liveIds = () => ptys.list().filter((t) => t.alive).map((t) => t.sessionId);
   const pids = new PidChecker(120_000, () => watcher.rescan());
   const watcher = new FleetWatcher({ ...defaultWatcherOptions(), orderFile: flag('dev-control') ? 'order-dev.json' : 'order.json',
-    showTestSessions: !!flag('dev-control'), testFolders: [path.join(ROOT, 'scratch')], stalledAfterMs: Number(flagValue('stalled-min') ?? 10) * 60_000, pidAlive: pids.alive, claudeProcesses: pids.claudeProcesses });
+    showTestSessions: !!flag('dev-control'), testFolders: [path.join(ROOT, 'scratch')], stalledAfterMs: Number(flagValue('stalled-min') ?? 10) * 60_000, pidAlive: pids.alive, claudeProcesses: pids.claudeProcesses,
+    isAppSession: (id) => appSessions().has(id) || liveIds().includes(id), hosted: liveIds });
   // The optional sprint push to his phone page (src/main/sprintMirror.ts); never from a test run.
   const mirror = new SprintMirror({ fleetDir: watcher.opts.fleetDir, sprintFile: path.join(watcher.opts.fleetDir, 'sprint.md'), userData: app.getPath('userData'),
     workDir: postmanDir(app.getPath('userData')), node: findOnPath('node'), script: path.join(ROOT, 'out', 'tools', 'sprint-push.js'),
@@ -303,7 +335,7 @@ app.whenReady().then(async () => {
     const cleared = JSON.stringify(lastSnapshot?.successors ?? {}) !== JSON.stringify(snap.successors);
     lastSnapshot = snap;
     if (cleared) rememberTabs(ptys.list().filter((t) => t.alive)); // after a /clear, a restart resumes the new session
-    updateRoster(snap, new Set(ptys.list().filter((t) => t.alive).map((t) => t.sessionId)));
+    updateRoster(snap, new Set(liveIds()));
     // Sessions seen to end (SessionEnd hook) that still hold or wait for a resource.
     const involved = new Set([...snap.resources.flatMap((r) => [r.holderId, ...r.queue.map((q) => q.id)]), ...snap.awake.holders.map((x) => x.session_id)]);
     for (const s of snap.sessions) {
@@ -336,7 +368,8 @@ app.whenReady().then(async () => {
     const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], defaultPath: start && fs.existsSync(start) ? start : DEFAULT_CWD });
     return r.canceled ? null : r.filePaths[0];
   });
-  ipcMain.handle('tabs:previous', () => (fresh ? lastTime : []));
+  ipcMain.handle('tabs:previous', () => offeredTabs);
+  ipcMain.on('tabs:answered', () => offerTabs([]));
   // The user closes a ticket himself (the fallback when the agent did not): an agent's ticket file, or a derived one.
   ipcMain.handle('ticket:close', (_e, t: { sessionId: string; key: string; title: string; ticketId?: string }) => {
     if (t.ticketId) closeTickets(fleetDir(), t.sessionId, 'user', t.ticketId);
@@ -427,7 +460,7 @@ app.whenReady().then(async () => {
   // Status reports (src/main/statusReport.ts); the deadline is checked twice a minute even when nothing else changes.
   ipcMain.handle('report:start', (_e, tag: string | null) => {
     if (!lastSnapshot) return null;
-    const hosted = new Set(ptys.list().filter((t) => t.alive).map((t) => t.sessionId));
+    const hosted = new Set(liveIds());
     const r = startRound({ fleetDir: fleetDir(), userData: app.getPath('userData'), snap: lastSnapshot, hosted, log: logToUi }, tag);
     watcher.rescan();
     return r;
@@ -468,9 +501,9 @@ app.whenReady().then(async () => {
     const relay = new FbRelay({
       fleetDir: fleetDir(),
       sessions: () => {
-        const hosted = new Set(ptys.list().filter((t) => t.alive).map((t) => t.sessionId));
+        const hosted = new Set(liveIds());
         return (lastSnapshot?.sessions ?? []).map((s) => ({ sessionId: s.sessionId, address: s.address, title: s.title ?? s.project, status: s.status,
-          running: isRunning(s, hosted.has(s.sessionId) ? true : null), tags: s.tags, lastActivity: s.lastActivity }));
+          running: hosted.has(s.sessionId), tags: s.tags, lastActivity: s.lastActivity }));
       },
       api: modApi(),
       post: (to, text) => post(app.getPath('userData'), to, text),

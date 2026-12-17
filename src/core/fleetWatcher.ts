@@ -12,10 +12,9 @@ import {
 import { lineOrder, readBuilders, type BuildersFile } from '../fleet/builders';
 import { readAwake, type AwakeFile } from '../fleet/awake';
 import { clearName, writeJson, listIgnored, listLocks, listNames, listRoundIds, listTags, readOrder, readRoundView, listTickets, listWaits, type LockFile, type RoundView, type NameFile, type TicketFile, type WaitFile } from '../fleet/store';
-import { accountForUnknown } from './liveness';
 import { countWorkingSubagents } from './subagents';
 import { ClearChain } from './clears';
-import { writeSuccessors } from './clearsFile';
+import { readSuccessors, writeSuccessors } from './clearsFile';
 import { readClaudeSessions } from './claudeSessions';
 import { openTasks, type TaskItem } from './tasks';
 import { gitRoot, readRepoTodo, type RepoTodo } from './repoTodos';
@@ -52,7 +51,14 @@ export interface WatcherOptions {
   debounceMs: number;
   /** Is this claude process (pid + start time) still running? null = cannot tell. Injected by the app (needs the OS). */
   pidAlive?: (pid: number, started: number | null) => boolean | null;
-  /** The running claude processes (pid, command line), or null while unknown. Accounts for sessions with no recorded pid. */
+  /**
+   * Was this session started (or resumed) in the app? Others are never read or listed (his ruling, 2026-12-17: the app manages only
+   * its own sessions). A session that /clear started in one of ours is ours too. Absent = every session (tests).
+   */
+  isAppSession?: (sessionId: string) => boolean;
+  /** The sessions running in the app's tabs now. One of ours that runs anywhere else is left out until it has ended. */
+  hosted?: () => Iterable<string>;
+  /** The running claude processes (pid, command line), or null while unknown. Tells whether a session with no recorded pid has ended. */
   claudeProcesses?: () => { pid: number; cmd: string }[] | null;
 }
 
@@ -134,6 +140,7 @@ interface Tracked { state: SessionState; tailer: LineTailer; slug: string }
 // A state-determining line: the first read widens its window until it has one.
 const HAS_TURN = /"type":"(assistant|user)"/;
 
+const POSTMAN_DIR = /agent-ide-postman$/; // its transcripts' folder (the slug of its cwd)
 const isPostman = (cwd: string | null) => !!cwd && path.basename(cwd) === 'agent-ide-postman';
 
 export class FleetWatcher extends EventEmitter {
@@ -171,6 +178,27 @@ export class FleetWatcher extends EventEmitter {
   constructor(readonly opts: WatcherOptions = defaultWatcherOptions()) {
     super();
     this.eventsTailer = new LineTailer(opts.eventsFile);
+    // The /clear links of earlier runs: a tab reconnected after a restart may run a session cleared long ago.
+    for (const [a, b] of Object.entries(readSuccessors(opts.fleetDir))) this.clears.next.set(a, b);
+  }
+
+  /** Started in the app, or by a /clear in a session that was. */
+  private isOurs(sessionId: string): boolean {
+    const ours = this.opts.isAppSession;
+    if (!ours) return true;
+    const seen = new Set<string>();
+    for (let id: string | undefined = sessionId; id && !seen.has(id);) {
+      if (ours(id)) return true;
+      seen.add(id);
+      const cur: string = id;
+      id = undefined;
+      for (const [from, to] of this.clears.next) if (to === cur) { id = from; break; }
+    }
+    return false;
+  }
+  /** Transcripts to read: our sessions', and the app's own messenger's (for the Messages tab). */
+  private wanted(file: string): boolean {
+    return POSTMAN_DIR.test(path.basename(path.dirname(file))) || this.isOurs(path.basename(file, '.jsonl'));
   }
 
   start(): void {
@@ -183,7 +211,9 @@ export class FleetWatcher extends EventEmitter {
         if (!rel.endsWith('.jsonl')) return;
         // A subagent's transcript: only the parent's "Subagents working" can change; look again at most every 2 s.
         if (rel.includes('subagents')) { this.scheduleSubagents(); return; }
-        this.dirty.add(path.join(this.opts.projectsDir, rel));
+        const file = path.join(this.opts.projectsDir, rel);
+        if (!this.wanted(file)) return;
+        this.dirty.add(file);
         this.schedule();
       });
     } catch (e) {
@@ -304,7 +334,7 @@ export class FleetWatcher extends EventEmitter {
       for (const n of names) {
         if (!n.endsWith('.jsonl')) continue;
         const file = path.join(dir, n);
-        if (this.sessions.has(file)) continue;
+        if (this.sessions.has(file) || !this.wanted(file)) continue;
         try {
           const st = fs.statSync(file);
           if (now - st.mtimeMs <= this.opts.activeWithinMs) this.dirty.add(file);
@@ -373,6 +403,7 @@ export class FleetWatcher extends EventEmitter {
       if (sameEvent(this.lastEvent.get(k), e)) continue;
       this.lastEvent.set(k, e);
       if (this.clears.feed(e)) writeSuccessors(this.opts.fleetDir, this.clears.next);
+      if (!this.isOurs(e.session_id)) continue;
       const t = this.bySessionId.get(e.session_id);
       if (t) applyHookEvent(t.state, e);
       else {
@@ -404,6 +435,8 @@ export class FleetWatcher extends EventEmitter {
       nameOf.set(n.session_id, n);
     }
     this.names = [...nameOf.values()];
+    const hosted = this.opts.hosted ? new Set([...this.opts.hosted()].map((id) => this.clears.current(id))) : null;
+    const procs = this.opts.claudeProcesses?.() ?? null;
     for (const [file, t] of this.sessions) {
       const s = t.state;
       if (s.lastActivity === 0) continue;
@@ -415,6 +448,17 @@ export class FleetWatcher extends EventEmitter {
         const a = this.opts.pidAlive(s.pid, s.pidStarted);
         if (a === true) liveness = 'alive';
         if (a === false) { s.ended = true; s.endedAt = now; s.permission = null; liveness = 'dead'; }
+      }
+      if (hosted) {
+        const here = hosted.has(s.sessionId);
+        // No process recorded: its tab tells, else whether any claude process names the session.
+        if (liveness === 'unknown') {
+          if (here) liveness = 'alive';
+          else if (procs && !procs.some((p) => p.cmd.includes(s.sessionId))) { s.ended = true; s.endedAt = now; s.permission = null; liveness = 'dead'; }
+        }
+        // Ours once, but running outside the app now: not managed here. (Ended ones stay: their locks are released and messages
+        // sent to them flagged.)
+        if (!here && !s.ended) continue;
       }
       let status: SessionView['status'] = deriveStatus(s, now, { stalledAfterMs: this.opts.stalledAfterMs });
       const asked = openAgent.get(s.sessionId) ?? [];
@@ -449,17 +493,6 @@ export class FleetWatcher extends EventEmitter {
       }
       const tk = ticketFor(s);
       if (tk && (tk.kind === 'permission' || (!asked.length && !closedDerived.has(tk.key)))) tickets.push(tk);
-    }
-    // Sessions with no recorded process: match them to running claude processes, or take them as gone.
-    const procs = this.opts.claudeProcesses?.();
-    if (procs) {
-      const unknown = sessions.filter((v) => v.liveness === 'unknown').map((v) => ({ id: v.sessionId, lastActivity: v.lastActivity }));
-      const known = new Set(sessions.filter((v) => v.liveness === 'alive' && v.pid != null).map((v) => v.pid!));
-      const r = accountForUnknown(unknown, known, procs);
-      for (const v of sessions) {
-        if (r.alive.has(v.sessionId)) { v.liveness = 'alive'; v.pid = r.alive.get(v.sessionId)!; }
-        else if (r.gone.has(v.sessionId)) { v.liveness = 'dead'; v.status = 'ended'; }
-      }
     }
     sessions.sort((a, b) => b.lastActivity - a.lastActivity);
     tickets.sort((a, b) => a.since - b.since); // longest wait first

@@ -1,11 +1,10 @@
 // Status reports (the Reports tab): he presses "Ask for updates" (every running session, or one tag). The postman sends each session
 // in the app a request (SendMessage, so it arrives when the session's turn ends and nothing is interrupted: his choice 1a, 2026-12-03);
 // each answers with the fleet `report` tool (free Markdown plus links to images, artifacts and files: his choice 2b). When every reply
-// is in, or at the deadline, one `claude -p` (Haiku, no tools) compiles them into reports/<round>/report.md. Sessions outside the app
-// have no fleet tools, so they are listed as not asked.
+// is in, or at the deadline, one `claude -p` (Haiku, no tools) compiles them into reports/<round>/report.md. Sessions with no
+// messaging address yet are listed as not asked.
 import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
-import { isRunning } from '../core/transcript';
 import type { Snapshot } from '../core/fleetWatcher';
 import { hasTag, listRoundIds, newRoundId, readRound, readRoundView, writeReport, writeRound, type RoundFile, type RoundView } from '../fleet/store';
 import { findOnPath } from './ptyHost';
@@ -36,13 +35,12 @@ export interface StartDeps {
 
 /** Make a round, then send the requests in the background. Returns the round as first written. */
 export function startRound(d: StartDeps, tag: string | null): RoundFile {
-  const running = d.snap.sessions.filter((s) => isRunning(s, d.hosted.has(s.sessionId) ? true : null) && s.status !== 'ended');
+  const running = d.snap.sessions.filter((s) => d.hosted.has(s.sessionId) && s.status !== 'ended');
   const chosen = tag ? running.filter((s) => hasTag(s.tags, tag)) : running;
   const name = (s: Snapshot['sessions'][number]) => d.snap.names.find((n) => n.sessionId === s.sessionId)?.name ?? s.title ?? s.project;
   const round: RoundFile = { id: newRoundId(), created: Date.now(), tag, asked: [], skipped: [], deadline: Date.now() + ROUND_DEADLINE_MS, compile: { state: 'waiting' } };
   for (const s of chosen) {
-    if (!d.hosted.has(s.sessionId)) round.skipped.push({ session_id: s.sessionId, name: name(s), why: 'runs outside the app (no fleet tools)' });
-    else if (!s.address) round.skipped.push({ session_id: s.sessionId, name: name(s), why: 'has no messaging address yet' });
+    if (!s.address) round.skipped.push({ session_id: s.sessionId, name: name(s), why: 'has no messaging address yet' });
     else round.asked.push({ session_id: s.sessionId, name: name(s), address: s.address, delivery: 'sending', detail: '' });
   }
   writeRound(d.fleetDir, round);

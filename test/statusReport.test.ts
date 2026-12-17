@@ -17,13 +17,13 @@ const snapOf = (sessions: SessionView[]) => ({ sessions, names: [] }) as unknown
 const flush = () => new Promise((r) => setTimeout(r, 20));
 
 describe('status report rounds', () => {
-  it('asks the hosted sessions (or one tag), skips outside ones, records deliveries', async () => {
+  it('asks the hosted sessions (or one tag), leaves out sessions not in a tab, records deliveries', async () => {
     const sent: string[] = [];
     const snap = snapOf([sess('aaa', { tags: ['Build'] }), sess('bbb'), sess('ccc', { tags: ['build'] }), sess('ddd', { address: null })]);
     const r = startRound({ fleetDir: dir, userData: dir, snap, hosted: new Set(['aaa', 'bbb', 'ddd']), log: () => {},
       send: async (to, text) => { sent.push(to); expect(text).toContain('[Status report r-'); return to === 'addr-bbb' ? { ok: false, detail: 'not reachable' } : { ok: true, detail: '' }; } }, null);
     expect(r.asked.map((a) => a.session_id)).toEqual(['aaa', 'bbb']);
-    expect(r.skipped.map((s) => [s.session_id, s.why])).toEqual([['ccc', 'runs outside the app (no fleet tools)'], ['ddd', 'has no messaging address yet']]);
+    expect(r.skipped.map((s) => [s.session_id, s.why])).toEqual([['ddd', 'has no messaging address yet']]);
     await flush();
     expect(sent.sort()).toEqual(['addr-aaa', 'addr-bbb']);
     const v = readRoundView(dir, r.id)!;

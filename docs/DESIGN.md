@@ -34,8 +34,8 @@ answers with the fleet `report` tool (Markdown + links to images, artifacts, fil
 
 **Sessions are hosted.** The app starts `claude` in a pseudo-terminal per tab (node-pty, ConPTY on Windows) and shows it
 with xterm.js (WebGL renderer). Answering = writing text + Enter into that pty, so the agent sees the user's own words
-(no trust problem) and permission prompts can be answered from the pane. Sessions started elsewhere are shown read-only;
-`claude --resume <id>` moves one in.
+(no trust problem) and permission prompts can be answered from the pane. Sessions started elsewhere are
+not shown (his ruling, 2026-12-17); the app manages only its own.
 
 **Status sources.**
 1. Transcripts: `~/.claude/projects/<project-slug>/<session-id>.jsonl`. Watched for last message, current tool, last
@@ -67,4 +67,4 @@ Electron + TypeScript, xterm.js (+ WebGL and fit addons), node-pty. Node 22 is i
 2. Hosted terminals: tabs, launch / resume sessions, question pane typing into the pty.
 3. Agent tools: `ask` / `close` + CLAUDE.md rules.
 4. Queue tab: locks, waits, blocked chains.
-5. Relay for sessions not hosted.
+5. (Dropped 2026-12-17: the relay for sessions not hosted. The app manages only its own sessions.)

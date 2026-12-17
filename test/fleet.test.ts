@@ -69,8 +69,8 @@ describe('who', () => {
   it('lists the roster the app writes, marking the caller', () => {
     expect(callTool('who', {}, 'A', dir).content[0].text).toMatch(/not running/);
     writeRoster(dir, [
-      { id: 'aaaaaaaa-1111', address: 'roads-agent', title: 'Roads', folder: 'C:/x', state: 'working', hosted: true, last_activity: 1 },
-      { id: 'bbbbbbbb-2222', address: null, title: 'Rails', folder: 'C:/y', state: 'you', hosted: true, last_activity: 1 },
+      { id: 'aaaaaaaa-1111', address: 'roads-agent', title: 'Roads', folder: 'C:/x', state: 'working', last_activity: 1 },
+      { id: 'bbbbbbbb-2222', address: null, title: 'Rails', folder: 'C:/y', state: 'you', last_activity: 1 },
     ]);
     const t = callTool('who', {}, 'bbbbbbbb-2222', dir).content[0].text;
     expect(t).toMatch(/^2 sessions/);
@@ -94,8 +94,8 @@ describe('tags', () => {
     expect(setTags(dir, 'S1', [' Minecraft  builder ', 'minecraft builder', 'roads', ''])).toEqual(['Minecraft builder', 'roads']);
     expect(listTags(dir)).toEqual([expect.objectContaining({ session_id: 'S1', tags: ['Minecraft builder', 'roads'] })]);
     writeRoster(dir, [
-      { id: 'aaaaaaaa-1', address: 'roads-a', title: 'Roads', folder: null, state: 'working', hosted: true, last_activity: 1, tags: ['Minecraft builder'] },
-      { id: 'bbbbbbbb-2', address: 'quest-b', title: 'Quests', folder: null, state: 'finished', hosted: true, last_activity: 1, tags: ['story'] },
+      { id: 'aaaaaaaa-1', address: 'roads-a', title: 'Roads', folder: null, state: 'working', last_activity: 1, tags: ['Minecraft builder'] },
+      { id: 'bbbbbbbb-2', address: 'quest-b', title: 'Quests', folder: null, state: 'finished', last_activity: 1, tags: ['story'] },
     ]);
     const t = callTool('who', { tag: 'minecraft BUILDER' }, 'bbbbbbbb-2', dir).content[0].text;
     expect(t).toMatch(/^1 sessions tagged "minecraft BUILDER"/);

@@ -17,8 +17,11 @@ Read `docs/DESIGN.md` and `TODO.md` before working. Commit after each change. Ad
   when testing. The reason he cares: the IntelliJ terminal makes his machine stutter and his music cut out while
   talking to Claude. Any stutter here is a bug, not a polish item.
 - **Sessions live in the app.** He chose this (2026-12-02: "This is actually ideal"): sessions are started inside the
-  app and the app types into their terminals; IntelliJ is for code only. Sessions outside the app are read-only
-  (status from transcripts/hooks); the Haiku/SendMessage relay for them is the last build step.
+  app and the app types into their terminals; IntelliJ is for code only. 
+- **Only the app's own sessions.** His words (2026-12-17): "the resume ended sessions/managing sessions that weren't started in this app
+  causes more problems than it solves. Can we make this just manage agents started within the ide? I still want it to reconnect to
+  agents that I opened in this app when I restart the app though". No rows, questions or "Resume here" for outside or ended sessions;
+  never add them back. Reconnecting to the host, and the offer to resume tabs lost with it (crash, reboot), stay.
 - **Question pane: one Send (left), Close (right).** Whatever he sends is a plain message; agents close their own
   tickets; Close is only for when they fail to. No separate Ask / Answer buttons.
 - **Global changes need his OK.** Installing hooks or an MCP server into `~/.claude/settings.json` (or any global

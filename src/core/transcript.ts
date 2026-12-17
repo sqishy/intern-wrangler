@@ -425,13 +425,3 @@ export function sameEvent(prev: HookEvent | undefined, e: HookEvent): boolean {
 
 /** Is the session's claude process running? alive / dead (ended, or its process is gone) / unknown (no process known). */
 export type Liveness = 'alive' | 'dead' | 'unknown';
-
-/**
- * Whether a session is listed (Status column, waiting list): everything except the ended ones (his rule, 2026-12-02: "just
- * filter out the ones marked ended"). A hosted session is ended when its pty has exited; any other when a SessionEnd was seen
- * or its claude process (pid from the hooks) is gone.
- */
-export function isRunning(v: { liveness: Liveness }, hostedAlive: boolean | null): boolean {
-  if (hostedAlive !== null) return hostedAlive;
-  return v.liveness !== 'dead';
-}
